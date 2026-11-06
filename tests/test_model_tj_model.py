@@ -9,4 +9,4 @@ def test_tJModel():
 
 
 def test_tJChain():
-    check_general_model(tj_model.tJModel, {}, {})
+    check_general_model(tj_model.tJChain, {}, {})
