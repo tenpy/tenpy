@@ -1,4 +1,4 @@
-"""Matrix product operator (MPO).
+r"""Matrix product operator (MPO).
 
 An MPO is the generalization of an :class:`~tenpy.networks.mps.MPS` to operators. Graphically::
 
@@ -27,7 +27,7 @@ We use the following label convention for the `W`::
     |           p
 
 
-If an MPO describes a sum of local terms (e.g. most Hamiltonians),
+If an MPO is constructed using :mod:`tenpy`\ s ecosystem, i.e. via :class:`~tenpy.mpo.MPOGraph`,
 some virtual bond states correspond to 'only identities to the left/right'.
 These are marked by the summand labels ``'IdL'`` and ``'IdR'`` on the (direct sum) virtual legs
 ``wL``/``wR`` of the :attr:`_W` tensors, i.e. they are the labelled rows/columns of the grid of
@@ -114,12 +114,11 @@ class MPO(MPSGeometry):
         computed and added at runtime, i.e., `self` is not (necessarily) hermitian.
     _W : list of :class:`~lasyten.Tensor`
         The matrices of the MPO. Labels are ``wL, p, wR, p*`` (up to cyclic permutation).
-        For an MPO that is a sum of local terms, the virtual legs are direct sums whose summands are
-        labelled; the ``'IdL'`` / ``'IdR'`` summands mark the states with only identities to the
-        left / right. The usual upper block triangular structure
-        can be extracted with :func:`partition_W`, and
-        :meth:`MPOEnvironment.init_LP` / :meth:`MPOEnvironment.init_RP` project onto these summands
-        to build the trivial boundary environments.
+        For an MPO built via :class:`~tenpy.mpo.MPOGraph`, the virtual legs are direct sums whose
+        summands are labelled; the ``'IdL'`` / ``'IdR'`` summands mark the states with only
+        identities to the left / right. The usual upper block triangular structure can be extracted
+        with :func:`partition_W`, and :meth:`MPOEnvironment.init_LP` / :meth:`MPOEnvironment.init_RP`
+        project onto these summands to build the trivial boundary environments.
     _valid_bc : tuple of str
         Class attribute. Valid boundary conditions; the same as for an MPS.
     _graph : None | list of {dict of {(int,int): :class:`~tenpy.linalg.np_conserved.Array`}}
@@ -3751,9 +3750,9 @@ class MPOTransferMatrix(lasy.sparse.LinearOperator):
     on the left or right by diagonalizing the transfer matrix.
     This is only needed for *infinite* range Hamiltonians; for finite range you can just use
     :meth:`MPOEnvironment.init_first_LP_last_RP` with ``start_env_sites=H.max_range``.
-    This class **assumes** that `H` is the sum of local terms such that the transfer matrix has
-    a Jordan Block form when the MPO leg is divided into :attr:`MPO.IdL`, :attr:`MPO.IdR` and the
-    rest.
+    This class **assumes** that `H` has the block-upper-triangular structure that results e.g.
+    from :class:`MPOGraph`, see :meth:`partition_W`. As a result, the transfer matrix has
+    a Jordan Block form.
 
     Parameters
     ----------
