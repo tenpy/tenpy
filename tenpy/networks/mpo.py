@@ -119,6 +119,7 @@ class MPO(MPSGeometry):
         identities to the left / right. The usual upper block triangular structure can be extracted
         with :func:`partition_W`, and :meth:`MPOEnvironment.init_LP` / :meth:`MPOEnvironment.init_RP`
         project onto these summands to build the trivial boundary environments.
+        See :meth:`show_W_grid` for inspecting the block structure of these tensors.
     _valid_bc : tuple of str
         Class attribute. Valid boundary conditions; the same as for an MPS.
     _graph : None | list of {dict of {(int,int): :class:`~tenpy.linalg.np_conserved.Array`}}
