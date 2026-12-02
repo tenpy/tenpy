@@ -10,9 +10,20 @@ to show intermediate results
 
 import lasyten as lasy
 import pytest
-from long_range_model import LongRangeSpinChain
 
+# from playground.karol_code.long_range_model import LongRangeSpinChain
+from tenpy.models.aklt import AKLTChain
+from tenpy.models.clock import ClockChain
+from tenpy.models.fermions_spinless import FermionChain, FermionModel
+from tenpy.models.haldane import BosonicHaldaneModel, FermionicHaldaneModel
+from tenpy.models.hofstadter import HofstadterBosons, HofstadterFermions
+from tenpy.models.hubbard import BoseHubbardChain, BoseHubbardModel, FermiHubbardChain, FermiHubbardModel
+from tenpy.models.pxp import PXPChain
 from tenpy.models.spins import *
+from tenpy.models.spins_nnn import SpinChainNNN2
+from tenpy.models.tf_ising import TFIChain
+from tenpy.models.toric_code import ToricCode
+from tenpy.models.xxz_chain import XXZChain2
 from tenpy.networks.mpo import MPO, MPOCompact, MPOGraph
 
 RED = '\033[31m'
@@ -29,37 +40,37 @@ MAX_RANGE = 32
 # (Model, params[, extra params for infinite only])
 CASES = [
     # --- 1D spin chains (nearest neighbour) ---
-    # (TFIChain, dict(L=L, conserve='parity')),
-    # (XXZChain2, dict(L=L, conserve='Sz')),
-    # (SpinChain, dict(L=L, conserve='Sz')),
-    # (SpinChain, dict(L=L, conserve='parity')),
-    # (SpinChain, dict(L=4, conserve='SU2')),  # SU(2) data limit: keep L <= 6
-    # (AKLTChain, dict(L=L, conserve='Sz')),
-    # (ClockChain, dict(L=L, q=3)),
-    # # --- longer range / multi-site (shared prefixes) ---
-    # (SpinChainNNN2, dict(L=L, conserve='Sz')),  # next-nearest neighbour
-    # (DipolarSpinChain, dict(L=L, conserve='Sz')),  # 4-site dipolar term
-    # (DipolarSpinChain, dict(L=L, conserve=None, J4=1.0)),
-    # (PXPChain, dict(L=L)),  # 3-site
-    # (ToricCode, dict(Lx=2, Ly=2, conserve='parity')),  # 4-site, 2D
-    # (ToricCode, dict(Lx=2, Ly=2, conserve=None)),
-    # # --- bosons / fermions ---
-    # (BoseHubbardChain, dict(L=L, conserve='N')),
-    # (FermionChain, dict(L=L, conserve='N')),
-    # (FermiHubbardChain, dict(L=L)),
-    # # --- 2D models mapped onto an MPS ---
-    # (SpinModel, dict(lattice='Square', Lx=3, Ly=3)),
-    # (FermionModel, dict(lattice='Square', Lx=2, Ly=3)),
-    # (BoseHubbardModel, dict(lattice='Square', Lx=2, Ly=3)),
-    # (FermiHubbardModel, dict(lattice='Square', Lx=2, Ly=3)),
-    # (BosonicHaldaneModel, dict(Lx=2, Ly=2)),
-    # (FermionicHaldaneModel, dict(Lx=2, Ly=2)),
-    # (HofstadterBosons, dict(Lx=3, Ly=3, phi=(1, 3), conserve='N', Nmax=1)),
-    # (HofstadterFermions, dict(Lx=3, Ly=3, phi=(1, 3), conserve='N')),
+    (TFIChain, dict(L=L, conserve='parity')),
+    (XXZChain2, dict(L=L, conserve='Sz')),
+    (SpinChain, dict(L=L, conserve='Sz')),
+    (SpinChain, dict(L=L, conserve='parity')),
+    (SpinChain, dict(L=4, conserve='SU2')),  # SU(2) data limit: keep L <= 6
+    (AKLTChain, dict(L=L, conserve='Sz')),
+    (ClockChain, dict(L=L, q=3)),
+    # --- longer range / multi-site (shared prefixes) ---
+    (SpinChainNNN2, dict(L=L, conserve='Sz')),  # next-nearest neighbour
+    (DipolarSpinChain, dict(L=L, conserve='Sz')),  # 4-site dipolar term
+    (DipolarSpinChain, dict(L=L, conserve=None, J4=1.0)),
+    (PXPChain, dict(L=L)),  # 3-site
+    (ToricCode, dict(Lx=2, Ly=2, conserve='parity')),  # 4-site, 2D
+    (ToricCode, dict(Lx=2, Ly=2, conserve=None)),
+    # --- bosons / fermions ---
+    (BoseHubbardChain, dict(L=L, conserve='N')),
+    (FermionChain, dict(L=L, conserve='N')),
+    (FermiHubbardChain, dict(L=L)),
+    # --- 2D models mapped onto an MPS ---
+    (SpinModel, dict(lattice='Square', Lx=3, Ly=3)),
+    (FermionModel, dict(lattice='Square', Lx=2, Ly=3)),
+    (BoseHubbardModel, dict(lattice='Square', Lx=2, Ly=3)),
+    (FermiHubbardModel, dict(lattice='Square', Lx=2, Ly=3)),
+    (BosonicHaldaneModel, dict(Lx=2, Ly=2)),
+    (FermionicHaldaneModel, dict(Lx=2, Ly=2)),
+    (HofstadterBosons, dict(Lx=3, Ly=3, phi=(1, 3), conserve='N', Nmax=1)),
+    (HofstadterFermions, dict(Lx=3, Ly=3, phi=(1, 3), conserve='N')),
     # --- long range: infinite chains need an explicit cutoff ---
-    (LongRangeSpinChain, dict(L=L, decay='exp', lam=0.02), dict(max_range=MAX_RANGE)),
-    (LongRangeSpinChain, dict(L=L, decay='power', alpha=2.0), dict(max_range=MAX_RANGE)),
-    (LongRangeSpinChain, dict(L=L, coupling='heisenberg', decay='exp', lam=0.7), dict(max_range=MAX_RANGE)),
+    # (LongRangeSpinChain, dict(L=L, decay='exp', lam=0.02), dict(max_range=MAX_RANGE)),
+    # (LongRangeSpinChain, dict(L=L, decay='power', alpha=2.0), dict(max_range=MAX_RANGE)),
+    # (LongRangeSpinChain, dict(L=L, coupling='heisenberg', decay='exp', lam=0.7), dict(max_range=MAX_RANGE)),
 ]
 
 
@@ -95,8 +106,8 @@ CASE_IDS = [f'{M.__name__}-{i}' for i, (M, *_) in enumerate(CASES)]
 #         print(W.to_numpy())
 
 
-# @pytest.mark.parametrize('bc', BCS)
-# @pytest.mark.parametrize('Model, params, inf_params', CASE_PARAMS, ids=CASE_IDS)
+@pytest.mark.parametrize('bc', BCS)
+@pytest.mark.parametrize('Model, params, inf_params', CASE_PARAMS, ids=CASE_IDS)
 def test_compare_sparse_MPO_and_MPOGraph(Model, params, inf_params, bc, test_equal=True):
     print('test_compare_sparse_MPO_and_MPOGraph')
     print(Model.__name__)

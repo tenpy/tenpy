@@ -2962,15 +2962,12 @@ class MPOCompact(MPOBuilder):
         for term in terms:
             if term.is_empty:
                 continue
-            elif isinstance(term, OnsiteTerms):
-                for i, opname, strength in term:
+            if isinstance(term, OnsiteTerms):
+                for strength, (i,), opname in term:
                     res.add_onsite(opname, i, strength)
-            elif isinstance(term, CouplingTerms):
-                for i, name, j, strength in term:
-                    res.add_coupling(model.couplings[name], [i, j], strength)
-            elif isinstance(term, MultiCouplingTerms):
-                for ijkl, name, strength in term:
-                    res.add_multi_coupling(model.couplings[name], list(ijkl), strength)
+            elif isinstance(term, (CouplingTerms, MultiCouplingTerms)):
+                for strength, sites, name in term:
+                    res.add_multi_coupling(model.couplings[name], list(sites), strength)
             else:
                 raise NotImplementedError(type(term))
         return res
