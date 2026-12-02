@@ -11,6 +11,7 @@ from lasyten.models.sites import SpinSite
 from lasyten.tensors import almost_equal
 
 from tenpy.algorithms import ExactDiag, dmrg
+from tenpy.algorithms.exact_diag import get_numpy_Hamiltonian
 from tenpy.models import lattice, model
 from tenpy.models.spins import Coupling_from_numpy_onsite, DipolarSpinChain, SpinChain
 from tenpy.models.xxz_chain import XXZChain2
@@ -24,9 +25,7 @@ def check_model_sanity(M, hermitian=True):
     """call M.test_sanity() for all different subclasses of M."""
     M.test_sanity()
     if hermitian:
-        with pytest.raises(NotImplementedError, match='MPO.dagger not working well, see #682'):
-            assert M.get_H_MPO().is_hermitian()
-        # skipping the check while it does not work -> reactivate it!
+        assert M.get_H_MPO().is_hermitian()
 
         try:
             H_bond = M.get_H_bond()
@@ -238,7 +237,8 @@ def test_CouplingModel_explicit():
     fermion_lat_cyl = lattice.Square(1, 2, s, bc='periodic', bc_MPS='infinite')
 
     M = model.CouplingModel(fermion_lat_cyl)
-    M.define_coupling(lasy.models.hopping([s, s], t_right=0, name='Cd.C'), hc='C.Cd', permute='swap_hc')
+    Cd_C = lasy.models.hopping([s, s], t_right=0, name='Cd.C')
+    M.define_coupling(Cd_C, hc='C.Cd', permute='swap_hc')
     M.define_coupling(lasy.models.density_density_interaction([s, s], name='N.N'), hc='N.N', permute='invariant')
 
     M.add_onsite_operator(0.125, 'N')
@@ -258,8 +258,14 @@ def test_CouplingModel_explicit():
     Id_0 = s.get_onsite_W_block('Id', w=w_triv)
     Id_1 = s.get_onsite_W_block('Id', w=w_odd)
     N_block = s.get_onsite_W_block('N', w=w_triv)
-    Cd_L, C_R = lasy.models.hopping([s, s], t_right=0).factorization
-    C_L, Cd_R = lasy.models.hopping([s, s], t_left=0).factorization
+    Cd_L, C_R = Cd_C.factorization
+    # The model defines the coupling 'C.Cd' as the `dagger` of 'Cd.C'. The factorization of `dagger` agrees with the
+    # natural factorization ``hopping([s, s], t_left=0).factorization`` only up to a gauge on the virtual leg
+    # (signs on the odd sector, from the isomorphism that flips the duality of the virtual leg), so we do not
+    # compare the *cells* against the latter (the operators are compared below).
+    C_L, Cd_R = Cd_C.dagger().factorization
+    # independent check, the factorization above is gauge dependent but the operator is not
+    assert lasy.almost_equal(Cd_C.dagger().to_tensor(), lasy.models.hopping([s, s], t_left=0).to_tensor())
     N_L, N_R = lasy.models.density_density_interaction([s, s]).factorization
 
     print()
@@ -338,7 +344,8 @@ def test_CouplingModel_multi_couplings_explicit(use_plus_hc):
 
     # create a weird fermionic model with 3-body interactions
     M = model.CouplingModel(fermion_lat_cyl)
-    M.define_coupling(lasy.models.hopping([s, s], t_right=0, name='Cd.C'), hc='C.Cd', permute='swap_hc')
+    Cd_C = lasy.models.hopping([s, s], t_right=0, name='Cd.C')
+    M.define_coupling(Cd_C, hc='C.Cd', permute='swap_hc')
     M.define_coupling(lasy.models.density_density_interaction([s, s], name='N.N'), hc='N.N', permute='invariant')
     N_Cd_C = lasy.outer(
         s.get_op('N').as_SymmetricTensor(),
@@ -391,8 +398,11 @@ def test_CouplingModel_multi_couplings_explicit(use_plus_hc):
     N_0 = s.get_onsite_W_block('N', w=w_triv)
     N_1 = s.get_onsite_W_block('N', w=w_odd)
     N_block = s.get_onsite_W_block('N', w=w_triv)
-    Cd_L, C_R = lasy.models.hopping([s, s], t_right=0).factorization
-    C_L, Cd_R = lasy.models.hopping([s, s], t_left=0).factorization
+    Cd_L, C_R = Cd_C.factorization
+    # 'C.Cd' is the `dagger` of 'Cd.C', see test_CouplingModel_explicit regarding the gauge
+    C_L, Cd_R = Cd_C.dagger().factorization
+    # independent check, the factorization above is gauge dependent but the operator is not
+    assert lasy.almost_equal(Cd_C.dagger().to_tensor(), lasy.models.hopping([s, s], t_left=0).to_tensor())
 
     print()
     print(H_mpo.show_W_grid(0))
@@ -706,19 +716,15 @@ def compare_models_plus_hc(
 ):
     """helper for test_model_plus_hc; check if the models are equivalent"""
 
-    with pytest.raises(NotImplementedError, match='MPO.dagger not working well, see #682'):
-        assert m_manual.get_H_MPO().is_hermitian(), 'm_manual not hermitian'
-        assert m_plus_hc.get_H_MPO().is_hermitian(), 'm_plus_hc not hermitian'
-        assert m_explicit.get_H_MPO().is_hermitian(), 'm_explicit not hermitian'
-    # skipping the checks while it does not work, once it does, simply remove the context manager
+    assert m_manual.get_H_MPO().is_hermitian(), 'm_manual not hermitian'
+    assert m_plus_hc.get_H_MPO().is_hermitian(), 'm_plus_hc not hermitian'
+    assert m_explicit.get_H_MPO().is_hermitian(), 'm_explicit not hermitian'
 
     # for m_explicit, look at the "bare" MPO, without its hc
     m_explicit_bare_MPO = m_explicit.get_H_MPO().copy()
     m_explicit_bare_MPO.explicit_plus_hc = False  # now this is an MPO without the +hc part
     if expect_non_hermitian_mpo:
-        with pytest.raises(NotImplementedError, match='MPO.dagger not working well, see #682'):
-            assert not m_explicit_bare_MPO.is_hermitian()
-        # skipping the checks while it does not work, once it does, simply remove the context manager
+        assert not m_explicit_bare_MPO.is_hermitian()
 
     if expect_non_hermitian_mpo and m_explicit.get_H_MPO().chi[3] > 2:
         # check for smaller MPO bond dimension
@@ -1016,3 +1022,14 @@ def _compare_grids(W, grid, name):
                 assert W_cell.get_leg('wL') == grid_cell.get_leg('wL'), f'{name}:  wL mismatch [{i}][{j}]'
                 assert W_cell.get_leg('wR') == grid_cell.get_leg('wR'), f'{name}:  wR mismatch [{i}][{j}]'
                 assert lasy.almost_equal(W_cell, grid_cell), f'{name}:  Tensor mismatch: [{i}][{j}]'
+
+
+@pytest.mark.parametrize('bc_MPS', ['finite', 'infinite'])
+def test_zero_coupling_spin_model(bc_MPS):
+    """A spin chain at the zero-coupling endpoint has a zero Hamiltonian."""
+    M = SpinChain(dict(L=4, Jx=0.0, Jy=0.0, Jz=0.0, bc_MPS=bc_MPS, conserve='Sz'))
+    psi = MPS.from_lat_product_state(M.lattice, [['up'], ['down']] * 2)
+    assert M.get_H_MPO().expectation_value(psi) == 0
+    if bc_MPS == 'finite':
+        H_np = get_numpy_Hamiltonian(M)
+        npt.assert_array_equal(H_np, np.zeros((16, 16)))
