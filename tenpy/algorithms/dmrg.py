@@ -927,11 +927,12 @@ class TwoSiteDMRGEngine(DMRGEngine):
         # we calculate A S B as the new tensors for the MPS, they will end up with split legs always
         # we keep U and VH with possibly combined legs around for the return value
 
+        if self.combine:
+            theta = lasy.planar_permute_legs(theta, codomain=['(vL.p0)'], domain=['(p1.vR)'])
+        else:
+            theta = lasy.planar_permute_legs(theta, codomain=['vL', 'p0'], domain=['vR', 'p1'])
+
         if mixer is None:
-            if self.combine:
-                theta = lasy.planar_permute_legs(theta, codomain=['(vL.p0)'], domain=['(p1.vR)'])
-            else:
-                theta = lasy.planar_permute_legs(theta, codomain=['vL', 'p0'], domain=['vR', 'p1'])
             U, S, VH, err, _ = self.svd_theta(theta)
             if self.combine:
                 U.labels.update({'(vL.p0)': '(vL.p)'})
@@ -945,17 +946,8 @@ class TwoSiteDMRGEngine(DMRGEngine):
                 B = VH
             S_a = S  # have exact singular values
         else:
-            raise NotImplementedError('Mixer is not ported yet. Note that outputs need to have split legs now!!')
-            # TODO set A, B with split legs, for updating the MPS and if combine,
-            #      also set U, VH with combined legs, for update_LP/RP
-
-            # choose qtotal_LR to be "the same as before", if possible
-            # note that for diag_method='ED_all', the qtotal of theta may change.
-            # we absorb that change into the right tensor (arbitrary choice).
-            old_BL_qtotal = self.psi.get_B(i0, form=None).qtotal
-            qtotal_LR = [old_BL_qtotal, theta.qtotal - old_BL_qtotal]
             U, S, VH, err, S_a = mixer.mix_and_decompose_2site(
-                engine=self, theta=theta, i0=self.i0, mix_left=update_LP, mix_right=update_RP, qtotal_LR=qtotal_LR
+                engine=self, theta=theta, i0=self.i0, mix_left=update_LP, mix_right=update_RP
             )
 
         # Update MPS
