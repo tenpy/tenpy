@@ -1,0 +1,4 @@
+- Fix a bug in :func:`~tenpy.algorithms.exact_diag.get_numpy_Hamiltonian`
+  and :func:`~tenpy.algorithms.exact_diag.get_scipy_sparse_Hamiltonian` where ``explicit_plus_hc`` was ignored,
+  and only the explicit part was returned, which is in general non-Hermitian and ``true_hamiltonian = wrong_result + hc``.
+  Only models with ``explicit_plus_hc=True`` were affected
