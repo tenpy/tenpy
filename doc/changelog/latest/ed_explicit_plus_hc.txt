@@ -1,0 +1,3 @@
+- Include the Hermitian conjugate in :func:`~tenpy.algorithms.exact_diag.get_numpy_Hamiltonian`
+  and :func:`~tenpy.algorithms.exact_diag.get_scipy_sparse_Hamiltonian` for coupling models with
+  ``explicit_plus_hc=True``.
