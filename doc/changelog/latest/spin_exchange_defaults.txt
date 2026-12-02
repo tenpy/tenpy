@@ -1,0 +1,3 @@
+- Fix automatic symmetry selection in :class:`~tenpy.models.spins.SpinModel`,
+  :class:`~tenpy.models.spins_nnn.SpinChainNNN` and :class:`~tenpy.models.spins_nnn.SpinChainNNN2`
+  when only one member of a transverse exchange pair is specified.
