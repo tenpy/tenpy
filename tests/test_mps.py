@@ -620,6 +620,20 @@ def test_expectation_value_term():
     assert abs(evsum - desired) < 1.0e-14
 
 
+@pytest.mark.parametrize('left, right, sign', [('C', 'Cd', -1), ('Cd', 'C', 1)])
+def test_term_correlation_left_fermions(left, right, sign):
+    fs = site.FermionSite(conserve='N')
+    amplitudes = np.array([1.0, 2.0, 3.0]) / np.sqrt(14.0)
+    state = np.zeros((2, 2, 2))
+    state[1, 0, 0], state[0, 1, 0], state[0, 0, 1] = amplitudes
+    theta = npc.Array.from_ndarray(state, [fs.leg] * 3, labels=['p0', 'p1', 'p2'])
+    psi = mps.MPS.from_full([fs] * 3, theta, unit_cell_width=3)
+
+    # On a single-particle state <c_j^dagger c_i> = a_j^* a_i.
+    corr = psi.term_correlation_function_left([(left, 0)], [(right, 0)], i_L=[0, 1], j_R=2)
+    npt.assert_allclose(corr, sign * amplitudes[[1, 0]] * amplitudes[2], atol=1.0e-12, rtol=0.0)
+
+
 def test_correlation_function():
     s = spin_half
     Pup = s.Id.copy()

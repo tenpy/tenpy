@@ -1067,10 +1067,10 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
                 i_L = range(-self.L, -11 * self.L, -self.L)
         else:
             i_L = np.sort(i_L)[::-1]
-        ops_R, j_min, has_extra_JW = self._term_to_ops_list(term_R, autoJW, j_R)
+        ops_R, j_min, JW_from_right = self._term_to_ops_list(term_R, autoJW, j_R)
         if autoJW:
-            opstr = 'JW' if has_extra_JW else None
-        ops_L, i_min, has_extra_JW = self._term_to_ops_list(term_L, autoJW, i_L[0], has_extra_JW)
+            opstr = 'JW' if JW_from_right else None
+        ops_L, i_min, has_extra_JW = self._term_to_ops_list(term_L, autoJW, i_L[0], JW_from_right)
         i_min = i_min - i_L[0]
         if autoJW and has_extra_JW:
             raise ValueError('Odd total number of operators which need a Jordan Wigner string')
@@ -1095,7 +1095,7 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
                 CR = npc.tensordot(CR, B_bra.conj(), axes_contr)
                 j = k
             # recalculate the operators (alternatively: manually shift them)
-            ops_L, _, _ = self._term_to_ops_list(term_L, autoJW, i, has_extra_JW)
+            ops_L, _, _ = self._term_to_ops_list(term_L, autoJW, i, JW_from_right)
             CL = self._corr_ops_LP(ops_L, i + i_min)
             result.append(npc.inner(CL, CR, axes=[['vR', 'vR*'], ['vL', 'vL*']]))
         return self._normalize_exp_val(result)

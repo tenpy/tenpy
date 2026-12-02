@@ -1,0 +1,2 @@
+- Fix the Jordan-Wigner sign in :meth:`~tenpy.networks.mps.MPS.term_correlation_function_left`
+  when both terms have odd fermion parity.
