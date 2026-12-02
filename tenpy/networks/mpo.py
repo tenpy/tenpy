@@ -2568,48 +2568,38 @@ class PauliString(tuple):
     NOTE: Expect changes
     """
 
-    ID = 'Id'  # "Neutral" element of PauliString, i.e. p + 'Id' = p
-    # TODO: Check whether it is really needed.
+    ID = 'Id'  # "Neutral" element of PauliString, i.e. p | (site, 'Id') == p
     __slots__ = ()
 
     # Helper Struct
-    class _OpData(NamedTuple):
+    class Letter(NamedTuple):
         site: int
         opname: str
-        # charge: int   ' TODO: remove?
 
-    def __new__(cls, letters=()):
-        letters = sorted((cls._OpData(*l) for l in letters if l[1] != cls.ID), key=lambda l: l.site)
+    def __new__(cls, letters=(), /):
+        if type(letters) is cls:
+            return letters
+        letters = sorted((cls.Letter(*l) for l in letters if l[1] != cls.ID), key=lambda l: l.site)
         sites = [l.site for l in letters]
-        if any(a == b for a, b in zip(sites, sites[1:])):  # sorted, so equal sites are neighbours
+        if any(a == b for a, b in zip(sites, sites[1:])):
             raise ValueError(f'two letters act on the same site: {sites}')
         return super().__new__(cls, letters)
 
     def __getitem__(self, i):
         r = super().__getitem__(i)
-        return type(self)(r) if isinstance(i, slice) else r  # slices stay PauliStrings
+        return type(self)(r) if isinstance(i, slice) else r
 
-    # TODO: I don't like this, remove?
-    def __add__(self, other: PauliString | tuple[int, str] | Sequence[tuple[int, str]]) -> PauliString:
-        if not isinstance(other, (tuple, list)):
-            raise ValueError()
-        letters = tuple(self) + tuple(PauliString._OpData(*l) for l in other if l[1] != PauliString.ID)
-        sites = [l.site for l in letters]
-        if any(a >= b for a, b in zip(sites, sites[1:])):
-            raise ValueError(f'letters need strictly ascending sites, got {sites}')
-        return type(self)(letters)
+    def __or__(self, other: PauliString | tuple[int, str]) -> PauliString:
+        if isinstance(other, PauliString):
+            right = other
+        elif isinstance(other, tuple):
+            right = PauliString([other])
+        else:
+            raise ValueError(type(other))
+        return type(self)(tuple(self) + tuple(right))
 
     def __eq__(self, other: PauliString) -> bool:
         return tuple.__eq__(self, other)
-
-    # TODO: Remove, hashable objects should not appear to be mutable
-    # def __iadd__(self, other: PauliString | Tuple[int, str] | Sequence[Tuple[int, str]]) -> PauliString:
-    #     return self.__add__(other)
-
-    # TODO: Rename to concat() or something similar? add may be misleading
-    def add(self, other) -> PauliString:
-        self.__add__(other)
-        return self
 
     __hash__ = tuple.__hash__  # defining __eq__ sets __hash__ to None unless it is restated
 
@@ -2620,21 +2610,30 @@ class PauliString(tuple):
     def irrep(self, trivial):
         return self[-1].b if self else trivial
 
-    def __str__(self) -> str:
-        result = '{'
-        for letter in self:
-            site = letter.site
-            opstr = letter.opname
-            result += f"({site}: '{opstr}')"
-        result += '}'
-        return result
+    def to_str(self, L, cut=0, start=None, stop=None, width=1, spacing=1, filler='.', blank_outside=False):
+        fill = {'.': '.', '1': '𝟙', 'cdot': '·'}.get(filler, filler)
+        ops = {letter.site: letter.opname for letter in self}
+        if start is None:
+            start = min([0, cut] + [letter.site for letter in self])
+        if stop is None:
+            stop = max([L, cut] + [letter.site + 1 for letter in self])
+        if self and (self[0].site < start or self[-1].site >= stop):
+            raise ValueError(f'letters on sites {self.sites} lie outside range({start}, {stop})')
+        cells = []
+        for i in range(start, stop + 1):
+            if i == cut:
+                cells.append('┆')
+            elif i in (0, L):
+                cells.append('│')
+            else:
+                cells.append(' ')  # keeps the columns aligned where there is no marker
+            if i < stop:
+                outside = blank_outside and not 0 <= i < L  # finite chain: these sites don't exist
+                cells.append(('' if outside else ops.get(i, fill)).center(width))
+        return (' ' * spacing).join(cells)
 
-    # TODO: REMOVE - nvm maybe not
-    def __repr__(self) -> str:
-        result = 'PauliString(' + self[0].__repr__()
-        for opstring in self[1:]:
-            result += ', ' + opstring.__repr__()
-        return result + ')'
+    def __str__(self) -> str:
+        return self.to_str(L=0)
 
     def __rshift__(self, k: int) -> PauliString:
         return type(self)((letter.site + k, letter.opname) for letter in self)
@@ -2710,6 +2709,9 @@ class PauliStringExpansion:
         shift = bond - b
         return per_bond[b] if shift == 0 else [s >> shift for s in per_bond[b]]
 
+    def __str__(self) -> str:
+        return '{' + ',\n'.join(x.__str__() for x in self._data) + '}'
+
 
 class MPOCompact(MPOBuilder):
     _valid_bc = ['finite', 'infinite']
@@ -2718,7 +2720,7 @@ class MPOCompact(MPOBuilder):
         self,
         sites: list[lasy.Site],
         bc: Literal['finite', 'infinite'] = 'finite',
-        max_range: int | float | None = None,
+        max_range: int | float = 0,
         unit_cell_width: int | None = None,
     ):
         if bc not in self._valid_bc:
@@ -2775,6 +2777,7 @@ class MPOCompact(MPOBuilder):
         pauli_string = PauliString([(position, opname)])
         self._pauli_expansion.add_term(pauli_string, strength)
         self._op_basis[opname] = self.sites[position].get_op(opname)
+        self.max_range = max(0, self.max_range)
 
     def add_coupling(
         self,
@@ -2784,12 +2787,14 @@ class MPOCompact(MPOBuilder):
     ) -> None:
         op_left, op_right = coupling.factorization
         pos_left, pos_right = positions
-        opname_left = coupling.name + '1'
-        opname_right = coupling.name + '2'
+        assert pos_right > pos_left
+        opname_left = coupling.name + 'L'
+        opname_right = coupling.name + 'R'
         self._op_basis[opname_left] = op_left  # Overwrites old entry!
         self._op_basis[opname_right] = op_right
         pauli_string = PauliString([(pos_left, opname_left), (pos_right, opname_right)])
         self._pauli_expansion.add_term(pauli_string, strength)
+        self.max_range = max(pos_right - pos_left, self.max_range)
 
     def add_multi_coupling(
         self,
@@ -2802,10 +2807,11 @@ class MPOCompact(MPOBuilder):
         for i, (pos, op) in enumerate(zip(positions, coupling.factorization)):
             opname = coupling.name + str(i)  # Might be overkill: + '/' + str(coupling_degree)
             self._op_basis[opname] = op
-            pauli_string = pauli_string + [(pos, opname)]  # TODO: Make PauliString API more consistent.
+            pauli_string = pauli_string | (pos, opname)
         self._pauli_expansion.add_term(pauli_string, strength)
+        self.max_range = max(pauli_string[-1].site - pauli_string[0].site, self.max_range)
 
-    def build_MPO(self, svd_min: float = 1e-12) -> MPO:
+    def build_MPO(self, explicit_plus_hc: bool = False, svd_min: float = 1e-12) -> MPO:
         Ws = [
             self._sparse_MPO(n, self._pauli_expansion.get_cut(n, 'left'), self._pauli_expansion.get_cut(n + 1, 'left'))
             for n in range(self.L)
@@ -2837,8 +2843,8 @@ class MPOCompact(MPOBuilder):
             sites=self.sites,
             Ws=W_canonical,
             bc=self.bc,
-            max_range=None,  # TODO: max_range
-            explicit_plus_hc=False,
+            max_range=self.max_range,
+            explicit_plus_hc=explicit_plus_hc,
             mps_unit_cell_width=self.unit_cell_width,
         )
 
@@ -2882,7 +2888,7 @@ class MPOCompact(MPOBuilder):
                     A[i][j] = self.sites[n].get_onsite_W_block('Id', row_spaces[i], overbraid=True)
                 else:
                     for mu, op in self._op_basis.items():
-                        if p + [(n, mu)] == q:
+                        if p | (n, mu) == q:
                             A[i][j] = op
         if not any(isinstance(x, lasy.Tensor) for y in A for x in y):
             return None
@@ -2898,9 +2904,9 @@ class MPOCompact(MPOBuilder):
         b = [None] * p_dim
         for i, p in enumerate(PLl):
             for mu, op in self._op_basis.items():
-                V = self._pauli_expansion.strength(p + [(n, mu)], None)
+                V = self._pauli_expansion.strength(p | (n, mu), None)
                 if V is not None:
-                    b[i] = self._pauli_expansion.strength(p + [(n, mu)]) * op
+                    b[i] = self._pauli_expansion.strength(p | (n, mu)) * op
         if not any(isinstance(x, lasy.Tensor) for x in b):
             return None
 
@@ -2953,7 +2959,7 @@ class MPOCompact(MPOBuilder):
         H = [[None] * q_dim for _ in range(p_dim)]
         for i, p in enumerate(PL):
             for j, q in enumerate(PR):
-                V = self._pauli_expansion.strength(p + q)
+                V = self._pauli_expansion.strength(p | q)
                 if V is not None:
                     H[i][j] = V * lasy.SymmetricTensor.from_eye([row_spaces[i]], labels=['wL', 'wR'])
                     # NOTE: Not just a scalar, since factorisation of S.S can have a 3-dimensional bond.
@@ -3002,6 +3008,37 @@ class MPOCompact(MPOBuilder):
             row_summands=[IdL_sp, X.get_leg_co_domain('wL'), IdR_sp],
             col_summands=[IdL_sp, X.get_leg_co_domain('wR'), IdR_sp],
         )
+
+    def print_pauli_strings(self):
+        print(self._pauli_expansion.__str__())
+
+    def print_bipartitions(self, filler='.'):
+        def cells(s, start, stop, bound):
+            ops = {letter.site: letter.opname for letter in s}
+            out = '│' if start == bound else ''
+            for i in range(start, stop):
+                if i > start:
+                    out += '│' if i == bound else ' '  # the marker takes the place of the space
+                out += ops.get(i, filler)
+            if stop == bound and stop > start:
+                out += '│'
+            return out
+
+        for b in range(self.L):
+            PL, PR = self._pauli_expansion.get_cut(b, 'left'), self._pauli_expansion.get_cut(b, 'right')
+            cut = '│' if b in (0, self.L) else '┆'  # bound over cut
+            if PL:
+                lo = min(0, *(s[0].site for s in PL))
+                rows = [cells(s, lo, b, bound=0 if b > 0 else None) for s in PL]
+                w = max(len(r) for r in rows)
+                print(f'PL[{b}:{b + 1}]')
+                for r in rows:
+                    print(f'{r:>{w}}{cut}')
+            if PR:
+                hi = max(self.L, *(s[-1].site + 1 for s in PR))
+                print(f'PR[{b}:{b + 1}]')
+                for s in PR:
+                    print(cut + cells(s, b, hi, bound=self.L if b < self.L else None))
 
 
 class MPOEnvironment(BaseEnvironment):
