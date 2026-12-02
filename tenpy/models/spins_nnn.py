@@ -73,7 +73,9 @@ class SpinChainNNN(CouplingMPOModel, NearestNeighborModel):
         S = model_params.get('S', 0.5, 'real')
         conserve = model_params.get('conserve', 'best', str)
         if conserve == 'best':
-            # check how much we can conserve
+            # Compare the exchange couplings with their Hamiltonian defaults.
+            for key in ('Jx', 'Jy', 'Jxp', 'Jyp'):
+                model_params.setdefault(key, 1.0)
             if not model_params.any_nonzero([('Jx', 'Jy'), ('Jxp', 'Jyp'), 'hx', 'hy'], 'check Sz conservation'):
                 conserve = 'Sz'
             elif not model_params.any_nonzero(['hx', 'hy'], 'check parity conservation'):
@@ -166,7 +168,9 @@ class SpinChainNNN2(CouplingMPOModel):
         S = model_params.get('S', 0.5, 'real')
         conserve = model_params.get('conserve', 'best', str)
         if conserve == 'best':
-            # check how much we can conserve
+            # Compare the exchange couplings with their Hamiltonian defaults.
+            for key in ('Jx', 'Jy', 'Jxp', 'Jyp'):
+                model_params.setdefault(key, 1.0)
             if not model_params.any_nonzero([('Jx', 'Jy'), ('Jxp', 'Jyp'), 'hx', 'hy'], 'check Sz conservation'):
                 conserve = 'Sz'
             elif not model_params.any_nonzero(['hx', 'hy'], 'check parity conservation'):
