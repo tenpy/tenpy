@@ -614,4 +614,7 @@ def _get_Hamiltonian_from_couplings(
         t = kron(t, eye_fun(np.prod(dims[iR + 1 :], dtype=int)))
         H = H + a * t
 
+    if model.explicit_plus_hc:
+        H = H + H.conj().T
+
     return H
