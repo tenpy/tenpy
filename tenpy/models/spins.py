@@ -153,7 +153,7 @@ class SpinModel(ModelBuilder):
                 self.add_two_site_coupling(0.25 * (Jx + Jy), 'Sp.Sm', dx, u1=u1, u2=u2, plus_hc=True)
                 self.add_two_site_coupling(0.25 * (Jx - Jy), 'Sp.Sp', dx, u1=u1, u2=u2, plus_hc=True)
                 self.add_two_site_coupling(Jz, 'Sz.Sz', dx, u1=u1, u2=u2)
-            self.add_two_site_coupling(0.5j * muJ, 'Sp.Sm', dx, u1=u1, u2=u2, plus_hc=True)
+            self.add_two_site_coupling(-0.5j * muJ, 'Sp.Sm', dx, u1=u1, u2=u2, plus_hc=True)
 
         return
 
