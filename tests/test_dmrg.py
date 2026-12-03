@@ -164,8 +164,6 @@ def test_full_diag_effH(site_kind, conserve, keep_sector, charged_guess, charge_
 def test_dmrg_vs_exact(bc_MPS, combine, mixer, n, g=1.2):
     if combine:
         pytest.skip('combine is not fixed yet. See PR #694')  # https://github.com/tenpy/tenpy/pull/694
-    if mixer is not False:
-        pytest.skip('Mixer not implemented yet')  # https://github.com/tenpy/tenpy/issues/659
     if n != 2:
         pytest.skip('Single-site not implemented yet')  # https://github.com/tenpy/tenpy/issues/698
 
@@ -269,7 +267,7 @@ def test_dmrg_heisenberg_vs_exact(combine, n, conserve, tensor_backend, L=8):
         #     ...  # initialize model code
         # return
 
-        pytest.skip()
+        pytest.skip()  # FIXME
 
     M = SpinChain(dict(L=L, bc_MPS='finite', conserve=conserve))
     site: lasy.Site = M.lattice.unit_cell[0]
@@ -287,7 +285,7 @@ def test_dmrg_heisenberg_vs_exact(combine, n, conserve, tensor_backend, L=8):
     # verify we initialized with the right backend
     if (conserve, tensor_backend) not in [('SU2', 'fusion_tree'), ('Sz', 'abelian'), (None, 'no_symmetry')]:
         assert site.backend != lasy.get_backend(tensor_backend)
-        pytest.skip('Can not control backend of model yet')
+        pytest.skip('Can not control backend of model yet')  # FIXME
 
     assert site.backend == lasy.get_backend(tensor_backend)
 
