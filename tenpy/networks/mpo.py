@@ -1216,6 +1216,7 @@ class MPO(MPSGeometry):
         # TODO: Might be worth implementing?
         raise NotImplementedError('Could be implemented using MPOEnvironmentBuilder')
 
+    # contract LP with bra, then the two MPOs, then ket
     _variance_LP_contraction = lasy.PlanarDiagram(
         tensors='LP[vR*, wR2, wR1, vR], Bk[vL, p, vR], W1[wL, p, wR, p*], W2[wL, p, wR, p*], Bb[vR*, p*, vL*]',
         definition=(
@@ -1226,6 +1227,7 @@ class MPO(MPSGeometry):
             'Bb:vR* -> vR*'
         ),
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR', 'wR1', 'wR2'], d=['p', 'p*']),
+        order='LP @ Bb, LP @ W2, LP @ W1, LP @ Bk',
     )
 
     def variance(self, psi: MPS, exp_val: float | complex | None = None) -> float | complex:
@@ -2784,6 +2786,7 @@ class MPOEnvironment(BaseEnvironment):
 
     """
 
+    # contract LP with bra, MPO and ket one after another; the result has the legs of LP
     LP_contraction = lasy.PlanarDiagram(
         tensors='LP[vR*, wR, vR], Bk[vL, p, vR], W[wL, p, wR, p*], Bb[vR*, p*, vL*]',
         definition=(
@@ -2793,6 +2796,7 @@ class MPOEnvironment(BaseEnvironment):
             'Bb:vR* -> vR*'
         ),
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR'], d=['p', 'p*']),
+        order='LP @ Bb, LP @ W, LP @ Bk',
     )
     # contract RP with ket, MPO and bra one after another: cost chi^3 d w instead of the chi^3 d^2 w
     # of contracting RP with W first; the result has the legs of RP

@@ -1106,6 +1106,7 @@ class OneSiteH(EffectiveH):
     length = 1
     acts_on = ['vL', 'p0', 'vR']
 
+    # contract Lp with W0, then with Rp
     op_diagram = lasy.PlanarDiagram(
         tensors='Lp[vR*, wR, vR], W0[wL, p, wR, p*], Rp[vL*, vL, wL]',
         definition=(
@@ -1114,6 +1115,7 @@ class OneSiteH(EffectiveH):
             'Rp:vL* -> vR, Rp:vL -> vR*'
         ),
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR'], d=['p', 'p*']),
+        order='Lp @ W0, Lp @ Rp',
     )
     # contract theta with one tensor at a time, from the right: cost chi^3 instead of the chi^4 of
     # forming the operator, and the result comes out with the legs of `acts_on` in the codomain
@@ -1327,6 +1329,7 @@ class TwoSiteH(EffectiveH):
     length = 2
     acts_on = ['vL', 'p0', 'p1', 'vR']
 
+    # contract Lp with W0 and W1, then with Rp
     op_diagram = lasy.PlanarDiagram(
         tensors='Lp[vR*, wR, vR], W0[wL, p, wR, p*], W1[wL, p, wR, p*], Rp[vL*, vL, wL]',
         definition=(
@@ -1336,6 +1339,7 @@ class TwoSiteH(EffectiveH):
             'Rp:vL* -> vR, Rp:vL -> vR*'
         ),
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR'], d=['p', 'p*']),
+        order='Lp @ W0, Lp @ W1, Lp @ Rp',
     )
     # contract theta with one tensor at a time, from the right: cost chi^3 instead of the chi^4 of
     # forming the operator, and the result comes out with the legs of `acts_on` in the codomain
@@ -1512,10 +1516,12 @@ class ZeroSiteH(EffectiveH):
     length = 0
     acts_on = ['vL', 'vR']
 
+    # contract Lp with Rp
     op_diagram = lasy.PlanarDiagram(
         tensors='Lp[vR*, wR, vR], Rp[vL*, vL, wL]',
         definition='Lp:vR* -> vL, Lp:wR @ Rp:wL, Lp:vR -> vL*, Rp:vL* -> vR, Rp:vL -> vR*',
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR']),
+        order='Lp @ Rp',
     )
     # contract theta with one tensor at a time, from the right: cost chi^3 instead of the chi^4 of
     # forming the operator, and the result comes out with the legs of `acts_on` in the codomain
@@ -1597,10 +1603,12 @@ class DummyTwoSiteH(EffectiveH):
     # left open. PlanarDiagram requires the new tensor of add_tensor to connect to the existing
     # diagram, so a fully disconnected (i.e. truly empty) op_diagram is not possible.
     op_diagram = lasy.PlanarDiagram(tensors='Id[a]', definition='Id:a -> a', dims=dict(x=['a']))
+    # contract theta with Id
     matvec_diagram = op_diagram.add_tensor(
         tensor='theta[vL, p0, p1, vR]',
         extra_definition='theta:vL @ Id:a, theta:p0 -> p0, theta:p1 -> p1, theta:vR -> vR',
         extra_dims=dict(x=['vL'], chi=['vR'], d=['p0', 'p1']),
+        order='theta @ Id',
     )
 
     def __init__(self, *args, **kwargs):
