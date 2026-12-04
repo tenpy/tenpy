@@ -1115,10 +1115,13 @@ class OneSiteH(EffectiveH):
         ),
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR'], d=['p', 'p*']),
     )
+    # contract theta with one tensor at a time, from the right: cost chi^3 instead of the chi^4 of
+    # forming the operator, and the result comes out with the legs of `acts_on` in the codomain
     matvec_diagram = op_diagram.add_tensor(
         tensor='theta[vL, p0, vR]',
         extra_definition='theta:vL @ Lp:vR, theta:p0 @ W0:p*, theta:vR @ Rp:vL',
         extra_dims=dict(chi=['vL', 'vR'], d=['p0']),
+        order='theta @ Rp, theta @ W0, theta @ Lp',
     )
 
     def __init__(self, env, i0, combine=False, move_right=True):
@@ -1334,10 +1337,13 @@ class TwoSiteH(EffectiveH):
         ),
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR'], d=['p', 'p*']),
     )
+    # contract theta with one tensor at a time, from the right: cost chi^3 instead of the chi^4 of
+    # forming the operator, and the result comes out with the legs of `acts_on` in the codomain
     matvec_diagram = op_diagram.add_tensor(
         tensor='theta[vL, p0, p1, vR]',
         extra_definition='theta:vL @ Lp:vR, theta:p0 @ W0:p*, theta:p1 @ W1:p*, theta:vR @ Rp:vL',
         extra_dims=dict(chi=['vL', 'vR'], d=['p0', 'p1']),
+        order='theta @ Rp, theta @ W1, theta @ W0, theta @ Lp',
     )
 
     def __init__(self, env, i0, combine=False, move_right=True):
@@ -1511,10 +1517,13 @@ class ZeroSiteH(EffectiveH):
         definition='Lp:vR* -> vL, Lp:wR @ Rp:wL, Lp:vR -> vL*, Rp:vL* -> vR, Rp:vL -> vR*',
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR']),
     )
+    # contract theta with one tensor at a time, from the right: cost chi^3 instead of the chi^4 of
+    # forming the operator, and the result comes out with the legs of `acts_on` in the codomain
     matvec_diagram = op_diagram.add_tensor(
         tensor='theta[vL, vR]',
         extra_definition='theta:vL @ Lp:vR, theta:vR @ Rp:vL',
         extra_dims=dict(chi=['vL', 'vR']),
+        order='theta @ Rp, theta @ Lp',
     )
 
     def __init__(self, env, i0):

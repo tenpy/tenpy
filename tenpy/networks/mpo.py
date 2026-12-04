@@ -2794,6 +2794,8 @@ class MPOEnvironment(BaseEnvironment):
         ),
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR'], d=['p', 'p*']),
     )
+    # contract RP with ket, MPO and bra one after another: cost chi^3 d w instead of the chi^3 d^2 w
+    # of contracting RP with W first; the result has the legs of RP
     RP_contraction = lasy.PlanarDiagram(
         tensors='RP[wL, vL*, vL], Bk[vL, p, vR], W[wL, p, wR, p*], Bb[vR*, p*, vL*]',
         definition=(
@@ -2803,6 +2805,7 @@ class MPOEnvironment(BaseEnvironment):
             'Bb:vL* -> vL*'
         ),
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR'], d=['p', 'p*']),
+        order='RP @ Bk, RP @ W, RP @ Bb',
     )
 
     def __init__(self, bra: MPS, H: MPO, ket: MPS, cache=None, **init_env_data):
