@@ -5,10 +5,13 @@
 import lasyten as lasy
 import numpy as np
 import numpy.testing as npt
+import pytest
 from lasyten.models.sites import SpinSite
 
-from tenpy.algorithms.mps_common import TwoSiteH, VariationalCompression
+from tenpy.algorithms.mps_common import OneSiteH, TwoSiteH, VariationalCompression, ZeroSiteH
 from tenpy.models import tf_ising
+from tenpy.models.fermions_spinless import FermionChain
+from tenpy.models.spins import SpinChain
 from tenpy.networks.mpo import MPOEnvironment
 from tenpy.networks.mps import MPS, MPSEnvironment
 from tenpy.tools import TruncationError
@@ -146,3 +149,28 @@ def test_two_site_h_matvec(J=1.5, g=0.9):
     n = len(to_mat.codomain_labels)
     dense_op = dense_op.reshape(np.prod(dense_op.shape[:n]), -1)
     npt.assert_allclose(dense_op, dense_op.conj().T, atol=1e-10)
+
+
+@pytest.mark.parametrize('conserve', [None, 'Sz', 'SU2', 'parity'])
+@pytest.mark.parametrize(
+    'EffectiveH, i0', [(ZeroSiteH, 3), (OneSiteH, 2), (TwoSiteH, 2)], ids=['ZeroSiteH', 'OneSiteH', 'TwoSiteH']
+)
+def test_effective_H_energy(EffectiveH, i0, conserve):
+    """``<theta|H_eff|theta>`` is the energy of the state, for the effective Hamiltonians as used in DMRG."""
+    L = 6
+    if conserve == 'parity':
+        M = FermionChain(dict(L=L, conserve=conserve))
+    else:
+        M = SpinChain(dict(L=L, S=1 if conserve == 'SU2' else 0.5, conserve=conserve))
+    H_MPO = M.get_H_MPO()
+    psi = MPS.from_desired_bond_dimension(M.lattice.mps_sites(), 6, bc='finite', unit_cell_width=L)
+    env = MPOEnvironment(psi, H_MPO, psi)
+    H_eff = EffectiveH(env, i0)
+    if EffectiveH is ZeroSiteH:
+        theta = psi.get_SL(i0).as_SymmetricTensor()
+        theta.labels = ['vL', 'vR']
+    else:
+        theta = psi.get_theta(i0, EffectiveH.length)
+    # as DMRG does: all legs in the codomain
+    theta = lasy.planar_permute_legs(theta, codomain=EffectiveH.acts_on, domain=[])
+    assert lasy.inner(theta, H_eff.matvec(theta)) == pytest.approx(H_MPO.expectation_value(psi))
