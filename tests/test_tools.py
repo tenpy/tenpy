@@ -10,6 +10,8 @@ import pytest
 
 import tenpy
 from tenpy import tools
+from tenpy.models.lattice import Chain, Square
+from tenpy.networks.site import SpinHalfSite
 
 
 def test_inverse_permutation(N=10):
@@ -340,6 +342,66 @@ def test_failing_consistency_check():
     tools.misc.consistency_check(1.2 + 1.0j, {}, 'a', 1.0, '<')
     # this should raise a logger error and print the taceback there,
     # but the program should continue
+
+
+@pytest.mark.parametrize('axis_time', [0, 1])
+def test_spectral_function_1D(axis_time, L=8, num_t=3):
+    lat = Chain(L, SpinHalfSite(conserve=None))
+    freq = 2 * np.pi / num_t
+    C_rt = np.exp(-1j * freq * np.arange(num_t)[None, :]) * np.ones((L, 1))
+
+    if axis_time == 0:
+        data = C_rt.T  # [t, r]
+        axis_space = 1
+    elif axis_time == 1:
+        data = C_rt  # [r, t]
+        axis_space = 0
+    else:
+        raise NotImplementedError
+
+    res = tools.spectral_function(data, lat, dt=1, axis_time=axis_time, axis_space=axis_space)
+    assert res['k'].shape == (L,)
+    assert res['k_reduced'].shape == (L,)
+    assert res['w'].shape == (num_t,)
+    S_wk = res['S']
+    assert S_wk.shape == (num_t, L)
+
+    idx_k, *_ = np.where(res['k'] == 0.0)
+    idx_w, *_ = np.where(res['w'] == freq)
+    expect_S_wk = np.zeros((num_t, L))
+    expect_S_wk[idx_w, idx_k] = L * num_t
+    npt.assert_almost_equal(S_wk, expect_S_wk)
+
+
+@pytest.mark.parametrize('axis_time', [0, 1])
+def test_spectral_function_2D(axis_time, Lx=2, Ly=4, num_t=3):
+    lat = Square(Lx, Ly, SpinHalfSite(conserve=None))
+    freq = 2 * np.pi / num_t
+    x_i = np.array([lat.mps2lat_idx(i)[0] for i in range(Lx * Ly)])  # x-coord for each MPS idx
+    C_i = (-1) ** x_i  # pi wave in x direction, constant in y
+    C_rt = C_i[:, None] * np.exp(-1j * freq * np.arange(num_t)[None, None, :])
+
+    if axis_time == 0:
+        data = C_rt.T  # [t, r]
+        axis_space = 1
+    elif axis_time == 1:
+        data = C_rt  # [r, t]
+        axis_space = 0
+    else:
+        raise NotImplementedError
+
+    res = tools.spectral_function(data, lat, dt=1, axis_time=axis_time, axis_space=axis_space)
+    assert res['k'].shape == (Lx, Ly)
+    assert res['k_reduced'].shape == (Lx, Ly)
+    assert res['w'].shape == (num_t,)
+    S_wk = res['S']
+    assert S_wk.shape == (num_t, Lx, Ly)
+
+    idx_kx, idx_ky = np.where(np.abs(res['k']) == np.array([np.pi, 0]))
+    idx_w, *_ = np.where(res['w'] == freq)
+    expect_S_wk = np.zeros((num_t, Lx, Ly))
+    expect_S_wk[idx_w, idx_kx, idx_ky] = Lx * Ly * num_t
+    npt.assert_almost_equal(S_wk, expect_S_wk)
 
 
 if __name__ == '__main__':
