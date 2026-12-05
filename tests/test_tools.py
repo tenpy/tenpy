@@ -5,12 +5,14 @@
 import itertools as it
 import os.path
 
+import lasyten as lasy
 import numpy as np
 import numpy.testing as npt
 import pytest
 
 import tenpy
 from tenpy import tools
+from tenpy.models.lattice import Chain
 
 
 def test_inverse_permutation(N=10):
@@ -346,6 +348,36 @@ def test_svd_theta_truncation_error():
     eps_expected = np.sum(sing_vals[chi:] ** 2) / np.sum(sing_vals**2)
     npt.assert_allclose(err.eps, eps_expected, rtol=1e-10)
     npt.assert_allclose(renormalize, np.linalg.norm(sing_vals[:chi]), rtol=1e-10)
+
+
+@pytest.mark.parametrize('axis_time', [0, 1])
+def test_fixes_issue_800(axis_time, L=8, num_t=3):
+    # https://github.com/tenpy/tenpy/issues/800
+    lat = Chain(L, lasy.sites.SpinSite(conserve=None))
+    freq = 2 * np.pi / num_t
+    C_rt = np.exp(-1j * freq * np.arange(num_t)[None, :]) * np.ones((L, 1))
+
+    if axis_time == 0:
+        data = C_rt.T  # [t, r]
+        axis_space = 1
+    elif axis_time == 1:
+        data = C_rt  # [r, t]
+        axis_space = 0
+    else:
+        raise NotImplementedError
+
+    res = tools.spectral_function(data, lat, dt=1, axis_time=axis_time, axis_space=axis_space)
+    assert res['k'].shape == (L,)
+    assert res['k_reduced'].shape == (L,)
+    assert res['w'].shape == (num_t,)
+    S_wk = res['S']
+    assert S_wk.shape == (num_t, L)
+
+    idx_k, *_ = np.where(res['k'] == 0.0)
+    idx_w, *_ = np.where(res['w'] == freq)
+    expect_S_wk = np.zeros((num_t, L))
+    expect_S_wk[idx_w, idx_k] = L * num_t
+    npt.assert_almost_equal(S_wk, expect_S_wk)
 
 
 if __name__ == '__main__':
