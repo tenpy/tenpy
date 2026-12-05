@@ -10,6 +10,8 @@ import pytest
 
 import tenpy
 from tenpy import tools
+from tenpy.models.lattice import Chain, Honeycomb, Square
+from tenpy.networks.site import SpinHalfSite
 
 
 def test_inverse_permutation(N=10):
@@ -340,6 +342,101 @@ def test_failing_consistency_check():
     tools.misc.consistency_check(1.2 + 1.0j, {}, 'a', 1.0, '<')
     # this should raise a logger error and print the taceback there,
     # but the program should continue
+
+
+@pytest.mark.parametrize('lattice', ['Chain', 'Square', 'Honeycomb'])
+def test_spectral_function(lattice, num_t=10):
+    if lattice == 'Chain':
+        L = 8
+        lat = Chain(L, SpinHalfSite(conserve=None))
+        C_i = np.array([1, -1] * (L // 2))  # pi wave
+        k_shape = (L,)
+        S_shape = (num_t, L)
+    elif lattice == 'Square':
+        Lx, Ly = 2, 4
+        lat = Square(Lx, Ly, SpinHalfSite(conserve=None))
+        x_i = np.array([lat.mps2lat_idx(i)[0] for i in range(Lx * Ly)])  # x-coord for each MPS idx
+        C_i = (-1) ** x_i  # pi wave in x direction, constant in y
+        k_shape = (Lx, Ly, lat.dim)
+        S_shape = (num_t, Lx, Ly)
+    elif lattice == 'Honeycomb':
+        Lx, Ly = 3, 5
+        lat = Honeycomb(Lx, Ly, SpinHalfSite(conserve=None))
+        x, y, u = np.array([lat.mps2lat_idx(i) for i in range(lat.N_sites)]).T
+        amplitudes = np.array([1.0, 2.0j])
+        C_i = amplitudes[u] * np.exp(2j * np.pi * (x / Lx - y / Ly))
+        k_shape = (Lx, Ly, lat.dim)
+        S_shape = (num_t, Lx, Ly, lat.Lu)
+
+    freq = 2 * np.pi / num_t
+    C_t = np.exp(-1j * freq * np.arange(num_t))
+    C_tr = C_i[None, :] * C_t[:, None]
+
+    # run and check shapes
+    time_first = tools.spectral_function(C_tr, lat, dt=1)
+    assert time_first['k'].shape == k_shape
+    assert time_first['k_reduced'].shape == k_shape
+    assert time_first['w'].shape == (num_t,)
+    assert time_first['S'].shape == S_shape
+
+    space_first = tools.spectral_function(C_tr.T, lat, dt=1, axis_time=1, axis_space=0)
+    assert space_first['k'].shape == k_shape
+    assert space_first['k_reduced'].shape == k_shape
+    assert space_first['w'].shape == (num_t,)
+    assert space_first['S'].shape == S_shape
+
+    # space first and time first must yield the same results
+    npt.assert_almost_equal(space_first['k'], time_first['k'])
+    npt.assert_almost_equal(space_first['k_reduced'], time_first['k_reduced'])
+    npt.assert_almost_equal(space_first['w'], time_first['w'])
+    npt.assert_almost_equal(space_first['S'], time_first['S'])
+
+    # from now on, we only check time_first, since the two results are equal anyway
+
+    # k_reduced must be in 1st BZ
+    assert np.all(lat.BZ.contains_points(time_first['k_reduced']))
+
+    # k_reduced must be equivalent to k, i.e. differ by reciprocal lattice vectors
+    if lat.dim == 1:
+        shift = (time_first['k'] - time_first['k_reduced']) / lat.reciprocal_basis.item()
+    else:
+        shift = (time_first['k'] - time_first['k_reduced']) @ np.linalg.inv(lat.reciprocal_basis)
+    npt.assert_allclose(shift, np.round(shift), atol=1.0e-12)  # <- checks if coefficients are integers
+
+    # Compare S_wk to expected result (have constructed a single mode above)
+    if lattice == 'Chain':
+        expect_S_wk = np.zeros((num_t, L))
+        idx_w, *_ = np.where(time_first['w'] == freq)
+        idx_k, *_ = np.where(np.abs(time_first['k']) == np.pi)
+        expect_S_wk[idx_w, idx_k] = L * num_t
+    elif lattice == 'Square':
+        idx_kx, idx_ky = np.where(np.all(np.abs(time_first['k']) == np.array([np.pi, 0])[None, None, :], axis=-1))
+        idx_w, *_ = np.where(time_first['w'] == freq)
+        expect_S_wk = np.zeros((num_t, Lx, Ly))
+        expect_S_wk[idx_w, idx_kx, idx_ky] = Lx * Ly * num_t
+    elif lattice == 'Honeycomb':
+        k_expected = lat.reciprocal_basis[0] / Lx - lat.reciprocal_basis[1] / Ly
+        idx_kx, idx_ky = np.where(np.all(np.isclose(time_first['k'], k_expected), axis=-1))
+        (idx_w,) = np.where(np.isclose(time_first['w'], freq))
+        expect_S_wk = np.zeros((num_t, Lx, Ly, lat.Lu), dtype=complex)
+        expect_S_wk[idx_w[0], idx_kx[0], idx_ky[0], :] = Lx * Ly * num_t * amplitudes
+    npt.assert_almost_equal(time_first['S'], expect_S_wk)
+
+
+@pytest.mark.parametrize(
+    'options, num_w',
+    [(dict(gaussian_window=True), 10), (dict(linear_predict=True, rel_num_points=0.6), 20)],
+)
+def test_spectral_function_Honeycomb_processing_axes(options, num_w):
+    lat = Honeycomb(3, 5, SpinHalfSite(conserve=None))
+    data = np.random.default_rng(42).normal(size=(10, lat.N_sites))
+    time_first = tools.spectral_function(data, lat, dt=1, **options)
+    space_first = tools.spectral_function(data.T, lat, dt=1, axis_time=1, axis_space=0, **options)
+
+    assert time_first['S'].shape == (num_w, 3, 5, lat.Lu)
+    assert space_first['S'].shape == time_first['S'].shape
+    npt.assert_allclose(space_first['w'], time_first['w'])
+    npt.assert_allclose(space_first['S'], time_first['S'], atol=1.0e-12)
 
 
 if __name__ == '__main__':
