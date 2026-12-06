@@ -416,7 +416,7 @@ class Config(MutableMapping):
                 warnings.warn(msg, stacklevel=3)
                 self.unused.discard(key)  # have already warned now -> consider it "used"
 
-    def any_nonzero(self, keys, log_msg=None):
+    def any_nonzero(self, keys, log_msg=None, assume_zero: bool = None):
         """Check for any non-zero or non-equal entries in some parameters.
 
         Parameters
@@ -424,9 +424,12 @@ class Config(MutableMapping):
         keys : list of {key | tuple of keys}
             For a single key, check ``self[key]`` for non-zero entries.
             For a tuple of keys, all the ``self[key]`` have to be equal (as numpy arrays).
-            It is assumed that the default values for the keys are 0!
         log_msg : None | str
             If not None, `logger.debug` this message with the reason if `True` is returned.
+        assume_zero : bool
+            If we should assume that undefined keys have default value 0.
+            For backwards compatibility, if ``None`` (default) is equivalent to ``True``.
+            Otherwise, unspecified values can not be compared and result in a ``KeyError``.
 
         Returns
         -------
@@ -436,10 +439,24 @@ class Config(MutableMapping):
             or if any of the entries for a tuple of `keys`
 
         """
+        if assume_zero is None:
+            msg = (
+                'The default behavior of any_nonzero will change in the future. '
+                'Explicitly put assume_zero=True to retain the old behavior.'
+            )
+            warnings.warn(msg, stacklevel=2)
+            assume_zero = True
+
         for k in keys:
             if isinstance(k, tuple):
                 if len(k) == 0:
                     raise ValueError('got empty tuple, nothing to compare')
+
+                if not assume_zero:
+                    undefined = [str(k0) for k0 in k if k0 not in self.keys()]
+                    if undefined:
+                        raise KeyError(', '.join(undefined))
+
                 # check equality
                 nonzero = [self.has_nonzero(k0) for k0 in k]
                 if not any(nonzero):
@@ -456,6 +473,8 @@ class Config(MutableMapping):
                             logger.debug('%s: %r and %r have different entries', log_msg, k, k1)
                         return True
             else:
+                if not assume_zero and k not in self.keys():
+                    raise KeyError(str(k))
                 if self.has_nonzero(k):
                     if log_msg is not None:
                         logger.debug('%s: %r as nonzero entries', log_msg, k)

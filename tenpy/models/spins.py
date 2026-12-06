@@ -72,9 +72,11 @@ class SpinModel(CouplingMPOModel):
         conserve = model_params.get('conserve', 'best', str)
         if conserve == 'best':
             # check how much we can conserve
-            if not model_params.any_nonzero([('Jx', 'Jy'), 'hx', 'hy', 'E'], 'check Sz conservation'):
+            if not model_params.any_nonzero(
+                [('Jx', 'Jy'), 'hx', 'hy', 'E'], 'check Sz conservation', assume_zero=False
+            ):
                 conserve = 'Sz'
-            elif not model_params.any_nonzero(['hx', 'hy'], 'check parity conservation'):
+            elif not model_params.any_nonzero(['hx', 'hy'], 'check parity conservation', assume_zero=False):
                 conserve = 'parity'
             else:
                 conserve = None
