@@ -10,6 +10,13 @@ from .model import CouplingMPOModel
 __all__ = ['BosonicHaldaneModel', 'FermionicHaldaneModel']
 
 
+def _set_haldane_t2_default(model_params):
+    if 't2' not in model_params:
+        t1 = np.asarray(model_params.get('t1', expect_type='real_or_array'))
+        t2 = np.sqrt(129) / 36 * t1 * np.exp(1j * np.arccos(3 * np.sqrt(3 / 43)))
+        model_params.setdefault('t2', t2)
+
+
 class BosonicHaldaneModel(CouplingMPOModel):
     r"""Hardcore bosonic Haldane model.
 
@@ -67,18 +74,23 @@ class BosonicHaldaneModel(CouplingMPOModel):
     default_lattice = Honeycomb
     force_default_lattice = True
 
+    coupling_defaults = dict(t1=-1.0, V=0, mu=0.0, phi_ext=0.0)
+
+    def init_coupling_defaults(self, model_params):
+        super().init_coupling_defaults(model_params)
+        _set_haldane_t2_default(model_params)
+
     def init_sites(self, model_params):
         conserve = model_params.get('conserve', 'N', str)
         site = BosonSite(conserve=conserve)
         return site
 
     def init_terms(self, model_params):
-        t1 = np.asarray(model_params.get('t1', -1.0, 'real_or_array'))
-        t2_default = (np.sqrt(129) / 36) * t1 * np.exp(1j * np.arccos(3 * np.sqrt(3 / 43)))
-        t2 = np.asarray(model_params.get('t2', t2_default, 'complex_or_array'))
-        V = np.asarray(model_params.get('V', 0, 'real_or_array'))
-        mu = np.asarray(model_params.get('mu', 0.0, 'real_or_array'))
-        phi_ext = model_params.get('phi_ext', 0.0, 'real')
+        t1 = np.asarray(model_params.get('t1', expect_type='real_or_array'))
+        t2 = np.asarray(model_params.get('t2', expect_type='complex_or_array'))
+        V = np.asarray(model_params.get('V', expect_type='real_or_array'))
+        mu = np.asarray(model_params.get('mu', expect_type='real_or_array'))
+        phi_ext = model_params.get('phi_ext', expect_type='real')
 
         self.add_onsite(mu, 0, 'N', category='mu N')
         self.add_onsite(-mu, 1, 'N', category='mu N')
@@ -162,18 +174,23 @@ class FermionicHaldaneModel(CouplingMPOModel):
     default_lattice = Honeycomb
     force_default_lattice = True
 
+    coupling_defaults = dict(t1=-1.0, V=0, mu=0.0, phi_ext=0.0)
+
+    def init_coupling_defaults(self, model_params):
+        super().init_coupling_defaults(model_params)
+        _set_haldane_t2_default(model_params)
+
     def init_sites(self, model_params):
         conserve = model_params.get('conserve', 'N', str)
         site = FermionSite(conserve=conserve)
         return site
 
     def init_terms(self, model_params):
-        t1 = np.asarray(model_params.get('t1', -1.0, 'real_or_array'))
-        t2_default = np.sqrt(129) / 36 * t1 * np.exp(1j * np.arccos(3 * np.sqrt(3 / 43)))
-        t2 = np.asarray(model_params.get('t2', t2_default, 'complex_or_array'))
-        V = np.asarray(model_params.get('V', 0, 'real_or_array'))
-        mu = np.asarray(model_params.get('mu', 0.0, 'real_or_array'))
-        phi_ext = model_params.get('phi_ext', 0.0, 'real')
+        t1 = np.asarray(model_params.get('t1', expect_type='real_or_array'))
+        t2 = np.asarray(model_params.get('t2', expect_type='complex_or_array'))
+        V = np.asarray(model_params.get('V', expect_type='real_or_array'))
+        mu = np.asarray(model_params.get('mu', expect_type='real_or_array'))
+        phi_ext = model_params.get('phi_ext', expect_type='real')
 
         self.add_onsite(mu, 0, 'N', category='mu N')
         self.add_onsite(-mu, 1, 'N', category='mu N')

@@ -1962,7 +1962,8 @@ class CouplingMPOModel(CouplingModel, MPOModel):
     and :mod:`~tenpy.models.tf_ising`.
 
     The ``__init__`` of this function performs the standard initialization explained
-    in :doc:`/intro/model`, by calling the methods :meth:`init_lattice` (step 1-4)
+    in :doc:`/intro/model`, by calling :meth:`init_coupling_defaults`, then
+    :meth:`init_lattice` (step 1-4)
     to initialize a lattice (which in turn calls :meth:`init_sites`) and
     :meth:`init_terms`. The latter should be overwritten by subclasses to add the
     desired terms.
@@ -2013,6 +2014,32 @@ class CouplingMPOModel(CouplingModel, MPOModel):
     #: is (a subclass of) `default_lattice`
     force_default_lattice = False
 
+    #: dict | None: Default parameters needed when constructing sites and Hamiltonian terms.
+    #: Subclasses should set this to a dict, even if they have no coupling defaults.
+    coupling_defaults = None
+
+    def init_coupling_defaults(self, model_params):
+        """Set defaults needed by the model's site and term initialization.
+
+        Called before lattice initialization, including when a lattice is supplied directly.
+        Set :attr:`coupling_defaults` to a dictionary, or override this method for defaults
+        that depend on other parameters. Setting defaults in ``init_terms`` still works
+        until version 2, but does not make them available during site initialization.
+        """
+        if self.coupling_defaults is None:
+            warnings.warn(
+                f'{type(self).__name__} does not define coupling_defaults. '
+                'Define a coupling_defaults dictionary (empty if there are no defaults), or override '
+                'init_coupling_defaults for defaults that depend on other parameters. '
+                'Hard-coding defaults in model_params.get calls during init_terms still works, '
+                'but is no longer the recommended solution.',
+                FutureWarning,
+                stacklevel=3,
+            )
+            return
+        for key, value in self.coupling_defaults.items():
+            model_params.setdefault(key, value)
+
     def __init__(self, model_params):
         if getattr(self, '_called_CouplingMPOModel_init', False):
             # If we ignore this, the same terms get added to self multiple times.
@@ -2024,6 +2051,7 @@ class CouplingMPOModel(CouplingModel, MPOModel):
         self.options = model_params = asConfig(model_params, self.name)
         self._called_CouplingMPOModel_init = True
         self.manually_call_init_H = getattr(self, 'manually_call_init_H', False)
+        self.init_coupling_defaults(model_params)
         explicit_plus_hc = model_params.get('explicit_plus_hc', False, bool)
         # 1-4) initialize lattice
         lat = self.init_lattice(model_params)

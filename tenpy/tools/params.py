@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 
 __all__ = ['Config', 'asConfig', 'load_yaml_with_py_eval']
 
+UNDEFINED = object()
+
 
 class Config(MutableMapping):
     """Dict-like wrapper class for parameter/configuration dictionaries.
@@ -250,7 +252,7 @@ class Config(MutableMapping):
     def keys(self):
         return self.options.keys()
 
-    def get(self, key, default, expect_type=None):
+    def get(self, key, default=UNDEFINED, expect_type=None):
         """Find the value of `key`; really more like `setdefault` of a :class:`dict`.
 
         If no value is set, return `default` and set the value of `key` to `default` internally.
@@ -280,6 +282,8 @@ class Config(MutableMapping):
 
         """
         use_default = key not in self.options.keys()
+        if use_default and default is UNDEFINED:
+            raise KeyError(f'Key "{key}" not found and no default given.')
         val = self.options.setdefault(key, default)  # get & set default if not existent
         self.log(key, 'reading', use_default)
         self.unused.discard(key)  # (does nothing if key not in set)

@@ -62,6 +62,8 @@ class tJModel(CouplingMPOModel):
 
     """
 
+    coupling_defaults = dict(t=1.0, J=1.0)
+
     def init_sites(self, model_params):
         cons_N = model_params.get('cons_N', 'N', str)
         cons_Sz = model_params.get('cons_Sz', 'Sz', str)
@@ -70,8 +72,8 @@ class tJModel(CouplingMPOModel):
 
     def init_terms(self, model_params):
         # 0) Read out/set default parameters.
-        t = model_params.get('t', 1.0, 'real_or_array')
-        J = model_params.get('J', 1.0, 'real_or_array')
+        t = model_params.get('t', expect_type='real_or_array')
+        J = model_params.get('J', expect_type='real_or_array')
 
         for u1, u2, dx in self.lat.pairs['nearest_neighbors']:
             self.add_coupling(-t, u1, 'Cdu', u2, 'Cu', dx, plus_hc=True)

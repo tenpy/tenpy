@@ -71,6 +71,8 @@ class BoseHubbardModel(CouplingMPOModel):
 
     """
 
+    coupling_defaults = dict(t=1.0, U=0.0, V=0.0, mu=0, phi_ext=None)
+
     def init_sites(self, model_params):
         n_max = model_params.get('n_max', 3, int)
         filling = model_params.get('filling', 0.5, 'real')
@@ -83,11 +85,11 @@ class BoseHubbardModel(CouplingMPOModel):
 
     def init_terms(self, model_params):
         # 0) Read and set parameters.
-        t = model_params.get('t', 1.0, 'real_or_array')
-        U = model_params.get('U', 0.0, 'real_or_array')
-        V = model_params.get('V', 0.0, 'real_or_array')
-        mu = model_params.get('mu', 0, 'real_or_array')
-        phi_ext = model_params.get('phi_ext', None, 'real')
+        t = model_params.get('t', expect_type='real_or_array')
+        U = model_params.get('U', expect_type='real_or_array')
+        V = model_params.get('V', expect_type='real_or_array')
+        mu = model_params.get('mu', expect_type='real_or_array')
+        phi_ext = model_params.get('phi_ext', expect_type='real')
         for u in range(len(self.lat.unit_cell)):
             self.add_onsite(-mu - U / 2.0, u, 'N')
             self.add_onsite(U / 2.0, u, 'NN')
@@ -201,6 +203,8 @@ class FermiHubbardModel(CouplingMPOModel):
 
     """
 
+    coupling_defaults = dict(t=1.0, U=0, V=0, mu=0.0, phi_ext=None)
+
     def init_sites(self, model_params):
         cons_N = model_params.get('cons_N', 'N', str)
         cons_Sz = model_params.get('cons_Sz', 'Sz', str)
@@ -209,11 +213,11 @@ class FermiHubbardModel(CouplingMPOModel):
 
     def init_terms(self, model_params):
         # 0) Read out/set default parameters.
-        t = model_params.get('t', 1.0, 'real_or_array')
-        U = model_params.get('U', 0, 'real_or_array')
-        V = model_params.get('V', 0, 'real_or_array')
-        mu = model_params.get('mu', 0.0, 'real_or_array')
-        phi_ext = model_params.get('phi_ext', None, 'real')
+        t = model_params.get('t', expect_type='real_or_array')
+        U = model_params.get('U', expect_type='real_or_array')
+        V = model_params.get('V', expect_type='real_or_array')
+        mu = model_params.get('mu', expect_type='real_or_array')
+        phi_ext = model_params.get('phi_ext', expect_type='real')
 
         for u in range(len(self.lat.unit_cell)):
             self.add_onsite(-mu, u, 'Ntot')
@@ -277,6 +281,8 @@ class FermiHubbardModel2(CouplingMPOModel):
 
     """
 
+    coupling_defaults = dict(t=1.0, U=0, V=0, mu=0.0, phi_ext=None)
+
     def init_sites(self, model_params):
         cons_N = model_params.get('cons_N', 'N', str)
         cons_Sz = model_params.get('cons_Sz', 'Sz', str)
@@ -286,11 +292,11 @@ class FermiHubbardModel2(CouplingMPOModel):
         # based on the lattice specified in the model parameters
 
     def init_terms(self, model_params):
-        t = model_params.get('t', 1.0, 'real_or_array')
-        U = model_params.get('U', 0, 'real_or_array')
-        V = model_params.get('V', 0, 'real_or_array')
-        mu = model_params.get('mu', 0.0, 'real_or_array')
-        phi_ext = model_params.get('phi_ext', None, 'real')
+        t = model_params.get('t', expect_type='real_or_array')
+        U = model_params.get('U', expect_type='real_or_array')
+        V = model_params.get('V', expect_type='real_or_array')
+        mu = model_params.get('mu', expect_type='real_or_array')
+        phi_ext = model_params.get('phi_ext', expect_type='real')
 
         for u in range(len(self.lat.unit_cell)):
             self.add_onsite(-mu, u, 'N')
@@ -350,6 +356,8 @@ class DipolarBoseHubbardChain(CouplingMPOModel):
 
     """
 
+    coupling_defaults = dict(U=1, t=1, t4=0, mu=0)
+
     def init_lattice(self, model_params):
         """Initialize a 1D lattice"""
         L = model_params.get('L', 64)
@@ -367,10 +375,10 @@ class DipolarBoseHubbardChain(CouplingMPOModel):
 
     def init_terms(self, model_params):
         """Add the onsite and coupling terms to the model"""
-        U = model_params.get('U', 1)
-        t = model_params.get('t', 1)
-        t4 = model_params.get('t4', 0)
-        mu = model_params.get('mu', 0)
+        U = model_params.get('U')
+        t = model_params.get('t')
+        t4 = model_params.get('t4')
+        mu = model_params.get('mu')
 
         # dipole hopping
         self.add_multi_coupling(-t, [('Bd', 0, 0), ('B', 1, 0), ('B', 1, 0), ('Bd', 2, 0)], plus_hc=True)

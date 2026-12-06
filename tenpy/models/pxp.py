@@ -61,6 +61,8 @@ class PXPChain(CouplingMPOModel):
     force_default_lattice = True  # we implicitly assume a 1D chain,
     # otherwise more P's need to be added
 
+    coupling_defaults = dict(J=2.0)
+
     def init_sites(self, model_params):
         conserve = model_params.get('conserve', 'best', None)
         if conserve == 'best':
@@ -79,12 +81,18 @@ class PXPChain(CouplingMPOModel):
         s.add_op('P', np.array([[1.0, 0.0], [0.0, 0.0]]), hc='P', permute_dense=True)
         return s
 
+    def init_lattice(self, model_params):
+        lat = super().init_lattice(model_params)
+        if model_params['bc_x'] == 'open':
+            model_params.setdefault('J_boundary', model_params.get('J'))
+        return lat
+
     def init_terms(self, model_params):
-        J = model_params.get('J', 2.0)
+        J = model_params.get('J')
         self.add_multi_coupling(J, [('P', [-1], 0), ('X', [0], 0), ('P', [1], 0)])
 
         if model_params['bc_x'] == 'open':
             L = model_params['L']
-            J_boundary = model_params.get('J_boundary', J)
+            J_boundary = model_params.get('J_boundary')
             self.add_coupling_term(J_boundary, 0, 1, 'X', 'P')
             self.add_coupling_term(J_boundary, L - 2, L - 1, 'P', 'X')

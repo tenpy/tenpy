@@ -128,14 +128,21 @@ The general structure of this class is like this::
 
     class CouplingMPOModel(CouplingModel,MPOModel):
         default_lattice = "Chain"
-        "
+        coupling_defaults = None
 
         def __init__(self, model_param):
+            model_param = asConfig(model_param, self.__class__.__name__)
             # ... follows the basic steps 1-8 using the methods
-            lat = self.init_lattice(self, model_param)  # for step 4
+            self.init_coupling_defaults(model_param)
+            lat = self.init_lattice(model_param)  # for step 4
             # ...
-            self.init_terms(self, model_param) # for step 6
+            self.init_terms(model_param)  # for step 6
             # ...
+
+        def init_coupling_defaults(self, model_param):
+            # Set the coupling_defaults without overwriting supplied values.
+            # Warn if the subclass did not provide coupling_defaults.
+            ...
 
         def init_sites(self, model_param):
             # You should overwrite this in most cases to ensure
@@ -144,8 +151,9 @@ The general structure of this class is like this::
             return site  # (or tuple of sites)
 
         def init_lattice(self, model_param):
-            sites = self.init_sites(self, model_param) # for steps 1-3
-            # and then read out the class attribute `default_lattice`,
+            # If no lattice instance was supplied, initialize the sites:
+            sites = self.init_sites(model_param)  # for steps 1-3
+            # Then read out the class attribute `default_lattice`,
             # initialize an arbitrary pre-defined lattice
             # using model_params['lattice']
             # and ensure it's the default lattice if the class attribute
@@ -156,6 +164,16 @@ The general structure of this class is like this::
             # You should overwrite this
 
 The :class:`~tenpy.models.xxz_chain.XXZChain2` included above illustrates, how it can be used.
+The model's :attr:`~tenpy.models.model.CouplingMPOModel.coupling_defaults` dictionary is applied
+first, so the same coupling values are available when selecting conserved charges in
+``init_sites`` and when constructing the Hamiltonian in ``init_terms``. Supplied values are
+not overwritten. Define an empty dictionary if there are no defaults, or override
+:meth:`~tenpy.models.model.CouplingMPOModel.init_coupling_defaults` for defaults that depend on
+other parameters. It is called even when a lattice instance is supplied and ``init_sites`` is
+skipped. Models that set coupling defaults in ``init_terms`` instead continue to work until
+TeNPy v2, but the standard initializer issues a :class:`FutureWarning` if no
+``coupling_defaults`` dictionary is provided.
+
 You need to implement steps 1-3) by overwriting the method :meth:`~tenpy.models.model.CouplingMPOModel.init_sites`
 Step 4) is performed in the method :meth:`~tenpy.models.model.CouplingMPOModel.init_lattice`, which initializes arbitrary 1D or 2D
 lattices; by default a simple 1D chain.
@@ -294,7 +312,9 @@ Some random remarks on models
   The :class:`~tenpy.models.model.CouplingMPOModel` converts the dictionary to a dict-like
   :class:`~tenpy.tools.params.Config` with some additional features before passing it on to the `init_lattice`,
   `init_site`, ... methods.
-  It is recommended to read out providing default values with ``model_params.get("key", default_value)``,
+  For coupling parameters, define defaults in ``coupling_defaults`` and read them with
+  ``model_params.get("key")`` in ``init_terms``. For other optional parameters, provide defaults
+  when reading them with ``model_params.get("key", default_value)``;
   see :meth:`~tenpy.tools.params.Config.get`.
 - When you write a model and want to include a test that it can be at least constructed,
   take a look at ``tests/test_model.py``.

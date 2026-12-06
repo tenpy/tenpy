@@ -19,20 +19,22 @@ with the following example code to implement an anisotropic Heisenberg model on 
                 - h_x \sum_i S^z_i - h_z \sum_i S^z_i
         """
 
+        coupling_defaults = dict(Jx=1., Jz=1., hx=0., hz=0.)
+
         def init_sites(self, model_params):
             conserve = model_params.get('conserve', 'best')
             if conserve == 'best':
-                if model_params.get('hx', 0) == 0:
+                if model_params.get('hx') == 0:
                     conserve = 'Sz'
                 else:
                     conserve = None
             return SpinHalfSite(conserve=conserve)
 
         def init_terms(self, model_params):
-            Jx = model_params.get('Jx', 1.)
-            Jz = model_params.get('Jz', 1.)
-            hx = model_params.get('hx', 0.)
-            hz = model_params.get('hz', 0.)
+            Jx = model_params.get('Jx')
+            Jz = model_params.get('Jz')
+            hx = model_params.get('hx')
+            hz = model_params.get('hz')
 
             for u in range(len(self.lat.unit_cell)):
                 self.add_onsite(-hx, u, 'Sx')
@@ -80,6 +82,26 @@ guide you can think of ``model_params`` as a dictionary of these parameters, e.g
 ``model_params = {'Jx': 0.5, 'Jz': 1}``.
 It is common practice to make all parameters optional, in which case you should think about
 (and ideally document) the default values for the parameters.
+For coupling parameters, ``coupling_defaults`` sets these defaults before sites and terms
+are initialized, even when an existing lattice is supplied. Explicitly supplied values are
+not overwritten, and subclasses can inherit the dictionary. Set ``coupling_defaults = {}``
+if your model has no coupling defaults.
+
+For defaults that depend on other parameters, override
+:meth:`~tenpy.models.model.CouplingMPOModel.init_coupling_defaults`. For example::
+
+    class MyModelWithDependentDefault(CouplingMPOModel):
+        coupling_defaults = {'J': 1.}
+
+        def init_coupling_defaults(self, model_params):
+            super().init_coupling_defaults(model_params)
+            if 'J2' not in model_params:
+                model_params.setdefault('J2', 0.5 * model_params.get('J'))
+
+        # Implement init_sites and init_terms as for other models.
+
+The override runs before lattice initialization, so it must not rely on ``self.lat``. Calling
+``super()`` applies the class dictionary.
 
 We start implementing our custom model by defining a class for it::
 
@@ -95,7 +117,7 @@ We start implementing our custom model by defining a class for it::
                 - h_x \sum_i S^z_i - h_z \sum_i S^z_i
 
         """
-        pass  # content will be added later
+        coupling_defaults = dict(Jx=1., Jz=1., hx=0., hz=0.)
 
 
 Note that we define our model as a subclass of :class:`~tenpy.models.model.CouplingMPOModel`.
@@ -118,6 +140,8 @@ The most common sites -- e.g. for spins, spin-less or spin-full fermions, or bos
 in the module :mod:`tenpy.networks.site`, and in this example we can use one of them directly::
 
     class MyModel(CouplingMPOModel):
+
+        coupling_defaults = dict(Jx=1., Jz=1., hx=0., hz=0.)
 
         def init_sites(self, model_params):
             # simple version: no charge conservation
@@ -146,10 +170,12 @@ In our example, we can conserve the total :math:`S^z` if :math:`h_x = 0`::
 
     class MyModel(CouplingMPOModel):
 
+        coupling_defaults = dict(Jx=1., Jz=1., hx=0., hz=0.)
+
         def init_sites(self, model_params):
             conserve = model_params.get('conserve', 'best')
             if conserve == 'best':
-                if model_params.get('hx', 0) == 0:
+                if model_params.get('hx') == 0:
                     conserve = 'Sz'
                 else:
                     conserve = None
@@ -271,14 +297,16 @@ For our example, we define the Hamiltonian by implementing::
 
     class MyModel(CouplingMPOModel):
 
+        coupling_defaults = dict(Jx=1., Jz=1., hx=0., hz=0.)
+
         def init_sites(self, model_params):
             ...
 
         def init_terms(self, model_params):
-            Jx = model_params.get('Jx', 1.)
-            Jz = model_params.get('Jz', 1.)
-            hx = model_params.get('hx', 0.)
-            hz = model_params.get('hz', 0.)
+            Jx = model_params.get('Jx')
+            Jz = model_params.get('Jz')
+            hx = model_params.get('hx')
+            hz = model_params.get('hz')
 
             for u in range(len(self.lat.unit_cell)):
                 self.add_onsite(-hx, u, 'Sx')
@@ -372,6 +400,8 @@ To visualize the site order of the lattice, you may run the following snippet::
     import matplotlib.pyplot as plt
 
     class MyModel(CouplingMPOModel):
+        coupling_defaults = {}
+
         def init_sites(self, model_params):
             return SpinHalfSite()
 
