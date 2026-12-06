@@ -57,6 +57,18 @@ class BoseHubbardModel(CouplingMPOModel):
             'across' the periodic boundary are modified such that particles hopping around the
             circumference of the cylinder acquire a phase ``2 pi phi_ext``.
 
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.hubbard.BoseHubbardModel({})
+    >>> for name in ['t', 'U', 'V', 'mu']:
+    ...     print(f'{name} : {model.options[name]}')
+    t : 1.0
+    U : 0.0
+    V : 0.0
+    mu : 0
+
     """
 
     def init_sites(self, model_params):
@@ -175,6 +187,18 @@ class FermiHubbardModel(CouplingMPOModel):
             'across' the periodic boundary are modified such that particles hopping around the
             circumference of the cylinder acquire a phase ``2 pi phi_ext``.
 
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.hubbard.FermiHubbardModel({})
+    >>> for name in ['t', 'U', 'V', 'mu']:
+    ...     print(f'{name} : {model.options[name]}')
+    t : 1.0
+    U : 0
+    V : 0
+    mu : 0.0
+
     """
 
     def init_sites(self, model_params):
@@ -239,6 +263,18 @@ class FermiHubbardModel2(CouplingMPOModel):
     .. cfg:config :: FermiHubbardModel2
         include: FermiHubbardModel
 
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.hubbard.FermiHubbardModel2({})
+    >>> for name in ['t', 'U', 'V', 'mu']:
+    ...     print(f'{name} : {model.options[name]}')
+    t : 1.0
+    U : 0
+    V : 0
+    mu : 0.0
+
     """
 
     def init_sites(self, model_params):
@@ -299,6 +335,18 @@ class DipolarBoseHubbardChain(CouplingMPOModel):
             What should be conserved. See :class:`~tenpy.networks.site.BosonSite`.
         t, t4, U, mu : float | array
             Couplings as defined in the Hamiltonian above. Note the signs!
+
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.hubbard.DipolarBoseHubbardChain({})
+    >>> for name in ['t', 't4', 'U', 'mu']:
+    ...     print(f'{name} : {model.options[name]}')
+    t : 1
+    t4 : 0
+    U : 1
+    mu : 0
 
     """
 

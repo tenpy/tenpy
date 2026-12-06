@@ -48,6 +48,23 @@ class SpinModel(CouplingMPOModel):
             Coupling as defined for the Hamiltonian above.
             Defaults to Heisenberg ``Jx=Jy=Jz=1.`` with other couplings 0.
 
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.spins.SpinModel({})
+    >>> for name in ['Jx', 'Jy', 'Jz', 'hx', 'hy', 'hz', 'muJ', 'D', 'E']:
+    ...     print(f'{name} : {model.options[name]}')
+    Jx : 1.0
+    Jy : 1.0
+    Jz : 1.0
+    hx : 0.0
+    hy : 0.0
+    hz : 0.0
+    muJ : 0.0
+    D : 0.0
+    E : 0.0
+
     """
 
     def init_sites(self, model_params):
@@ -137,6 +154,16 @@ class DipolarSpinChain(CouplingMPOModel):
             See change comment in :class:`~tenpy.networks.site.Site`.
         J3, J4 : float | array
             Coupling as defined for the Hamiltonian above.
+
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.spins.DipolarSpinChain({})
+    >>> for name in ['J3', 'J4']:
+    ...     print(f'{name} : {model.options[name]}')
+    J3 : 1
+    J4 : 0
 
     """
 

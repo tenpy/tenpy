@@ -734,6 +734,17 @@ class SpinlessMixedXKSquare(MixedXKModel):
 
         t, V : float | array
             Couplings as defined for the Hamiltonian above.
+
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.mixed_xk.SpinlessMixedXKSquare({})
+    >>> for name in ['t', 'V']:
+    ...     print(f'{name} : {model.options[name]}')
+    t : 1.0
+    V : 1.0
+
     """
 
     def init_lattice(self, model_params):
@@ -790,6 +801,17 @@ class HubbardMixedXKSquare(MixedXKModel):
 
         t, U : float | array
             Couplings as defined for the Hamiltonian above.
+
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.mixed_xk.HubbardMixedXKSquare({})
+    >>> for name in ['t', 'U']:
+    ...     print(f'{name} : {model.options[name]}')
+    t : 1.0
+    U : 1.0
+
     """
 
     def init_lattice(self, model_params):

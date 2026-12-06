@@ -44,6 +44,17 @@ class PXPChain(CouplingMPOModel):
             ``'parity'`` and ``'Sz'`` raise :exc:`ValueError`.
         J, J_boundary : float | array
             Couplings as defined for the Hamiltonian above.
+
+    Notes
+    -----
+    The coupling defaults are:
+
+    >>> model = tenpy.models.pxp.PXPChain({})
+    >>> for name in ['J', 'J_boundary']:
+    ...     print(f'{name} : {model.options[name]}')
+    J : 2.0
+    J_boundary : 2.0
+
     """
 
     default_lattice = Chain

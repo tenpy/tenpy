@@ -49,6 +49,16 @@ class ClockModel(CouplingMPOModel):
             Couplings as defined for the Hamiltonian above.
             Defaults to ``J=g=1``.
 
+    Notes
+    -----
+    The parameter ``q`` is required; the default couplings are:
+
+    >>> model = tenpy.models.clock.ClockModel({'q': 3})
+    >>> for name in ['J', 'g']:
+    ...     print(f'{name} : {model.options[name]}')
+    J : 1.0
+    g : 1.0
+
     """
 
     def init_sites(self, model_params):

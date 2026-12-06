@@ -50,6 +50,18 @@ class BosonicHaldaneModel(CouplingMPOModel):
             'across' the periodic boundary are modified such that particles hopping around the
             circumference of the cylinder acquire a phase ``2 pi phi_ext``.
 
+    Notes
+    -----
+    The default couplings are (``t2`` is rounded to six decimal places):
+
+    >>> model = tenpy.models.haldane.BosonicHaldaneModel({})
+    >>> for name in ['t1', 't2', 'V', 'mu']:
+    ...     print(f'{name} : {model.options[name]}')
+    t1 : -1.0
+    t2 : (-0.25-0.19245008972987523j)
+    V : 0
+    mu : 0.0
+
     """
 
     default_lattice = Honeycomb
@@ -131,6 +143,19 @@ class FermionicHaldaneModel(CouplingMPOModel):
             External magnetic flux 'threaded' through the cylinder. Hopping amplitudes for bonds
             'across' the periodic boundary are modified such that particles hopping around the
             circumference of the cylinder acquire a phase ``2 pi phi_ext``.
+
+    Notes
+    -----
+    The default couplings are (``t2`` is rounded to six decimal places):
+
+    >>> model = tenpy.models.haldane.FermionicHaldaneModel({})
+    >>> for name in ['t1', 'V', 'mu']:
+    ...     print(f'{name} : {model.options[name]}')
+    t1 : -1.0
+    V : 0
+    mu : 0.0
+    >>> print(f't2 : {complex(model.options["t2"]):.6f}')
+    t2 : -0.250000-0.192450j
 
     """
 

@@ -52,6 +52,17 @@ class FermionModel(CouplingMPOModel):
             Hopping amplitudes for bonds 'across' the periodic boundary are modified such that
             particles hopping around the circumference of the cylinder acquire a phase `phi_ext`.
 
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.fermions_spinless.FermionModel({})
+    >>> for name in ['J', 'V', 'mu']:
+    ...     print(f'{name} : {model.options[name]}')
+    J : 1.0
+    V : 1.0
+    mu : 0.0
+
     """
 
     def init_sites(self, model_params):

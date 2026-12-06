@@ -60,9 +60,26 @@ class SpinChainNNN(CouplingMPOModel, NearestNeighborModel):
             What should be conserved. See :class:`~tenpy.networks.Site.SpinSite`.
         Jx, Jy, Jz, Jxp, Jyp, Jzp, hx, hy, hz : float | array
             Coupling as defined for the Hamiltonian above.
-            Defaults to all ``Jx=Jy=Jz=Jxp=Jyp=Jzp=1`` and zero fields ``h*=0``.
+            Defaults to all ``Jx=Jy=Jz=Jxp=Jyp=Jzp=1`` and zero fields ``hx=hy=hz=0``.
         bc_MPS : {'finite' | 'infinite'}
             MPS boundary conditions. Coupling boundary conditions are chosen appropriately.
+
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.spins_nnn.SpinChainNNN({})
+    >>> for name in ['Jx', 'Jy', 'Jz', 'Jxp', 'Jyp', 'Jzp', 'hx', 'hy', 'hz']:
+    ...     print(f'{name} : {model.options[name]}')
+    Jx : 1.0
+    Jy : 1.0
+    Jz : 1.0
+    Jxp : 1.0
+    Jyp : 1.0
+    Jzp : 1.0
+    hx : 0.0
+    hy : 0.0
+    hz : 0.0
 
     """
 
@@ -159,6 +176,23 @@ class SpinChainNNN2(CouplingMPOModel):
             Whether to sort by charges of physical legs. `True` by default.
         Jx, Jy, Jz, Jxp, Jyp, Jzp, hx, hy, hz : float | array
             Coupling as defined for the Hamiltonian above.
+
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.spins_nnn.SpinChainNNN2({})
+    >>> for name in ['Jx', 'Jy', 'Jz', 'Jxp', 'Jyp', 'Jzp', 'hx', 'hy', 'hz']:
+    ...     print(f'{name} : {model.options[name]}')
+    Jx : 1.0
+    Jy : 1.0
+    Jz : 1.0
+    Jxp : 1.0
+    Jyp : 1.0
+    Jzp : 1.0
+    hx : 0.0
+    hy : 0.0
+    hz : 0.0
 
     """
 

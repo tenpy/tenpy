@@ -39,15 +39,27 @@ class XXZChain(CouplingModel, NearestNeighborModel, MPOModel):
 
         L : int
             Length of the chain.
-        conserve : 'parity' | None
+        conserve : 'Sz' | 'parity' | None
             What should be conserved. See :class:`~tenpy.networks.Site.SpinHalfSite`.
         Jxx, Jz, hz : float | array
             Coupling as defined for the Hamiltonian above.
-            Defaults to ``Jxx=Jz=1`` without field ``hz=0``.
+            Defaults to Heisenberg point ``Jxx=Jz=1`` without field ``hz=0``.
         bc_MPS : {'finite' | 'infinite'}
             MPS boundary conditions. Coupling boundary conditions are chosen appropriately.
         sort_charge : bool
             Whether to sort by charges of physical legs. `True` by default.
+
+    Notes
+    -----
+    The default couplings are:
+
+    >>> options = {}
+    >>> model = tenpy.models.xxz_chain.XXZChain(options)
+    >>> for name in ['Jxx', 'Jz', 'hz']:
+    ...     print(f'{name} : {options[name]}')
+    Jxx : 1.0
+    Jz : 1.0
+    hz : 0.0
 
     """
 
@@ -112,6 +124,17 @@ class XXZChain2(CouplingMPOModel, NearestNeighborModel):
     ----------
     model_params : dict | :class:`~tenpy.tools.params.Config`
         See :cfg:config:`XXZChain`
+
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.xxz_chain.XXZChain2({})
+    >>> for name in ['Jxx', 'Jz', 'hz']:
+    ...     print(f'{name} : {model.options[name]}')
+    Jxx : 1.0
+    Jz : 1.0
+    hz : 0.0
 
     """
 

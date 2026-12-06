@@ -52,9 +52,17 @@ class MolecularModel(CouplingMPOModel):
         one_body_tensor : array
             One-body tensor with shape `(norb, norb)`.
         two_body_tensor : array
-            Two-body tensor with shape `(norb, norb, norb, norb)`.
+            Two-body tensor with shape `(norb, norb, norb, norb)`. Default is zero.
         constant : float
             Constant.
+
+    Notes
+    -----
+    The one-body tensor is a required input. The default two-body tensor is zero:
+
+    >>> model = tenpy.models.molecular.MolecularModel({'one_body_tensor': np.array([[1.0]])})
+    >>> model.options['two_body_tensor']
+    array([[[[0.]]]])
 
     """
 

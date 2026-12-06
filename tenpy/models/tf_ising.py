@@ -49,6 +49,16 @@ class TFIModel(CouplingMPOModel):
             Coupling as defined for the Hamiltonian above.
             Defaults to ``J=g=1``
 
+    Notes
+    -----
+    The default couplings are:
+
+    >>> M = tenpy.models.tf_ising.TFIChain({})
+    >>> for n in ['J', 'g']:
+    ...     print(f'{n} : {M.options[n]}')
+    J : 1.0
+    g : 1.0
+
     """
 
     def init_sites(self, model_params):

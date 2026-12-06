@@ -50,6 +50,16 @@ class tJModel(CouplingMPOModel):
             Couplings as defined for the Hamiltonian above. Note the signs!
             Defaults to ``t=J=1``
 
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.tj_model.tJModel({})
+    >>> for name in ['t', 'J']:
+    ...     print(f'{name} : {model.options[name]}')
+    t : 1.0
+    J : 1.0
+
     """
 
     def init_sites(self, model_params):

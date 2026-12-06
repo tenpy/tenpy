@@ -192,6 +192,18 @@ class HofstadterFermions(CouplingMPOModel):
             the magnetic unit cell (the unit cell for the hopping phases), which in turn restricts
             the allowed MPS unit cell sizes. See :func:`hopping_phases` for details.
 
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.hofstadter.HofstadterFermions({})
+    >>> for name in ['Jx', 'Jy', 'mu', 'v']:
+    ...     print(f'{name} : {model.options[name]}')
+    Jx : 1.0
+    Jy : 1.0
+    mu : 0.0
+    v : 0
+
     """
 
     default_lattice = Square
@@ -289,6 +301,18 @@ class HofstadterBosons(CouplingMPOModel):
             Choice of the gauge used for the magnetic field. This affects the size and shape of
             the magnetic unit cell (the unit cell for the hopping phases), which in turn restricts
             the allowed MPS unit cell sizes. See :func:`hopping_phases` for details.
+
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.hofstadter.HofstadterBosons({})
+    >>> for name in ['Jx', 'Jy', 'mu', 'U']:
+    ...     print(f'{name} : {model.options[name]}')
+    Jx : 1.0
+    Jy : 1.0
+    mu : 0.0
+    U : 0
 
     """
 
