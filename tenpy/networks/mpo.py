@@ -2866,6 +2866,9 @@ class PauliString(tuple):
         # Shift entire Pauli string, not each individual one. (0 % 2, 2 % 2) for example
         # shall not equal (0, 0), since (0, 2) are different sites!!
 
+    def range(self):
+        return self[-1].site - self[0].site
+
 
 class PauliStringExpansion:
     def __init__(self, L: int, terms: dict[PauliString, Complex] = None):
@@ -2929,6 +2932,9 @@ class PauliStringExpansion:
 
     def __str__(self) -> str:
         return '{' + ',\n'.join(x.__str__() for x in self._data) + '}'
+
+    def items(self):
+        return self._data.items()
 
 
 class MPOCompact(MPOBuilder):
@@ -3026,7 +3032,7 @@ class MPOCompact(MPOBuilder):
         self._pauli_expansion.add_term(pauli_string, strength)
         self.max_range = max(pauli_string[-1].site - pauli_string[0].site, self.max_range)
 
-    def build_MPO(self, explicit_plus_hc: bool = False, svd_min: float = 1e-12) -> MPO:
+    def build_MPO(self, explicit_plus_hc: bool = False, svd_min: float = 1e-12, understood_range_cutoff=False) -> MPO:
         Ws = [
             self._sparse_MPO(n, self._pauli_expansion.get_cut(n, 'left'), self._pauli_expansion.get_cut(n + 1, 'left'))
             for n in range(self.L)
@@ -3040,6 +3046,7 @@ class MPOCompact(MPOBuilder):
             if H is None:
                 continue
             U, S, V, err, _ = lasy.truncated_svd(H, new_labels=['wR', 'wL'], svd_min=svd_min)
+            self.check_cutoff(H, S, understood_range_cutoff)
             SVs[b] = S
             T[b] = lasy.compose(U, S)
             T_inv[b] = lasy.compose(1 / S, U.hc, relabel2={'wL*': 'wR'})
@@ -3062,6 +3069,29 @@ class MPOCompact(MPOBuilder):
             explicit_plus_hc=explicit_plus_hc,
             mps_unit_cell_width=self.unit_cell_width,
         )
+
+    def check_cutoff(self, H, S, understood_range_cutoff=False):
+        r"""Warn if the SVD at a bond truncated nothing.
+
+        Ensures the user understands how MPOCompact "learns" the tail of the interaction.
+
+        TODO: Can perhaps be done in a more reliable way, i.e. have the function
+        distinguish between nearest neighbour, next-nearest, etc. models.
+        """
+        if understood_range_cutoff:
+            return
+        chi = S.leg.dim
+        if chi > 1 and chi == min(leg.dim for leg in H.legs):
+            warnings.warn(
+                'Avoid sharp cutoffs in long-ranged interactions. For MPOCompact '
+                'to properly extrapolate the form of the interaction, the tail of '
+                'the interaction must be sufficiently long. In general, keep the '
+                'tail of the interaction below the SVD cutoff, i.e. '
+                "'V(max_range) < svd_cutoff', unless the interaction is short-ranged. "
+                "In this case, set 'understood_range_cutoff = True'. For a "
+                'detailed explanation check out the jupyter notebook file [...].'
+            )
+        return
 
     def _sparse_MPO(self, n, PLl, PLr):
 

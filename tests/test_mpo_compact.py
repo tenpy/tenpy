@@ -68,7 +68,7 @@ CASES = [
     (HofstadterBosons, dict(Lx=3, Ly=3, phi=(1, 3), conserve='N', Nmax=1)),
     (HofstadterFermions, dict(Lx=3, Ly=3, phi=(1, 3), conserve='N')),
     # --- long range: infinite chains need an explicit cutoff ---
-    # (LongRangeSpinChain, dict(L=L, decay='exp', lam=0.02), dict(max_range=MAX_RANGE)),
+    # (LongRangeSpinChain, dict(L=L, decay='exp', lam=0.2), dict(max_range=MAX_RANGE)),
     # (LongRangeSpinChain, dict(L=L, decay='power', alpha=2.0), dict(max_range=MAX_RANGE)),
     # (LongRangeSpinChain, dict(L=L, coupling='heisenberg', decay='exp', lam=0.7), dict(max_range=MAX_RANGE)),
 ]
@@ -83,40 +83,12 @@ CASE_PARAMS = [_case_params(c) for c in CASES]
 CASE_IDS = [f'{M.__name__}-{i}' for i, (M, *_) in enumerate(CASES)]
 
 
-# # @pytest.mark.parametrize('length', range(2, 10))
-# def _test_pauli_strings_left_right_spin(length):
-#     model_params = {'L': length, 'bc_MPS': 'finite', 'conserve': 'SU2'}
-#     model = SpinChain(model_params)
-
-#     mpo_builder = MPOCompact.from_terms([model.coupling_terms], model, bc='finite')
-
-#     PL, PR = mpo_builder._gen_PL_PR()
-
-#     print(f'PL = {PL}')
-#     print(f'PR = {PR}')
-#     print(f'V(puq) = {mpo_builder._string_to_V}')
-#     print(f'opstr_per_site = {mpo_builder._opstr_per_site}')
-#     print(f'op_basis = {mpo_builder._op_basis}')
-
-#     Ws: list[lasy.Tensor] = []
-#     for n in range(0, length - 1):
-#         Ws.append(mpo_builder._sparse_MPO(n, PL[n], PL[n + 1]))
-
-#     for W in Ws:
-#         print(W.to_numpy())
-
-
 @pytest.mark.parametrize('bc', BCS)
 @pytest.mark.parametrize('Model, params, inf_params', CASE_PARAMS, ids=CASE_IDS)
 def test_compare_sparse_MPO_and_MPOGraph(Model, params, inf_params, bc, test_equal=True):
     print('test_compare_sparse_MPO_and_MPOGraph')
     print(Model.__name__)
     print('bc = ' + bc)
-    # model_params = {
-    #     'L': length,
-    #     'bc_MPS': 'finite',
-    #     'conserve': 'best'
-    # }
     model_params = dict(params, bc_MPS=bc, **(inf_params if bc == 'infinite' else {}))
 
     model = Model(model_params)
@@ -129,8 +101,6 @@ def test_compare_sparse_MPO_and_MPOGraph(Model, params, inf_params, bc, test_equ
         bc=bc,
         unit_cell_width=model.lattice.mps_unit_cell_width,
     )
-    # for positions, name, strength in model.iter_terms():
-    #     mpo_compact.add_multi_coupling(model.couplings[name], positions, strength)
 
     Ws: list[lasy.Tensor] = []
     for n in range(0, length):
@@ -168,11 +138,6 @@ def test_compare_sparse_MPO_and_MPOGraph(Model, params, inf_params, bc, test_equ
             assert mpo1.is_equal(mpo2)
         else:
             assert mpo1.is_equal(mpo2, max_range=max(mpo1.max_range or 1, mpo2.max_range or 1))
-        # print(f'relative distance = {dist:.2e}')
-        # assert dist < 1e-6, f'MPOs differ: relative distance {dist:.2e}'
-        # assert all(c1 <= c2 for c1, c2 in zip(mpo1.chi, mpo2.chi)), (
-        #     f'compressed MPO is larger: {mpo1.chi} vs {mpo2.chi}'
-        # )
         print(f'{GREEN}Passed equivalence check!{RESET}')
 
 
@@ -185,9 +150,6 @@ def test_pauli_string_MPO(Model, params, inf_params, bc, test_equal=True):
     model_params = dict(params, bc_MPS=bc, **(inf_params if bc == 'infinite' else {}))
 
     model = Model(model_params)
-
-    length = model.lattice.N_sites  # model_params['L']
-
     mpo_compact = MPOCompact.from_terms(
         model.get_nonzero_terms(),  # model.get_nonzero_terms(),
         model,
@@ -213,13 +175,6 @@ def test_pauli_string_MPO(Model, params, inf_params, bc, test_equal=True):
             assert mpo1.is_equal(mpo2)
         else:
             assert mpo1.is_equal(mpo2, max_range=max(mpo1.max_range or 1, mpo2.max_range or 1))
-        # print(f'relative distance = {dist:.2e}')
-        # assert dist < 1e-6, f'MPOs differ: relative distance {dist:.2e}'
-        # assert all(c1 <= c2 for c1, c2 in zip(mpo1.chi, mpo2.chi)), (
-        #     f'compressed MPO is larger: {mpo1.chi} vs {mpo2.chi}'
-        # )
-        # mpo_compact.print_pauli_strings()
-        mpo_compact.print_bipartitions()
         print(f'{GREEN}Passed equivalence check!{RESET}')
 
 
