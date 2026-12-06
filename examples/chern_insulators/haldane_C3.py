@@ -77,6 +77,8 @@ class TripartiteTriangular(lattice.Lattice):
 
 
 class FermionicC3HaldaneModel(CouplingMPOModel):
+    coupling_defaults = dict(t=-1.0, V=0, phi_ext=0.0)
+
     def init_sites(self, model_params):
         conserve = model_params.get('conserve', 'N')
         fs = FermionSite(conserve=conserve)
@@ -92,9 +94,9 @@ class FermionicC3HaldaneModel(CouplingMPOModel):
         return lat
 
     def init_terms(self, model_params):
-        t = np.asarray(model_params.get('t', -1.0))
-        V = np.asarray(model_params.get('V', 0))
-        phi_ext = 2 * np.pi * model_params.get('phi_ext', 0.0)
+        t = np.asarray(model_params.get('t'))
+        V = np.asarray(model_params.get('V'))
+        phi_ext = 2 * np.pi * model_params.get('phi_ext')
 
         t1 = t
         t2 = 0.39 * t * 1j

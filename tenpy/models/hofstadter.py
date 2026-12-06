@@ -209,6 +209,8 @@ class HofstadterFermions(CouplingMPOModel):
     default_lattice = Square
     force_default_lattice = True
 
+    coupling_defaults = dict(phi_ext=0.0, mu=0.0, v=0, phi=(1, 3), gauge=None, Jx=1.0, Jy=1.0)
+
     def init_sites(self, model_params):
         conserve = model_params.get('conserve', 'N', str)
         filling = model_params.get('filling', (1, 8))
@@ -217,13 +219,13 @@ class HofstadterFermions(CouplingMPOModel):
         return site
 
     def init_terms(self, model_params):
-        phi_ext = model_params.get('phi_ext', 0.0, 'real')
-        mu = np.asarray(model_params.get('mu', 0.0, 'real_or_array'))
-        v = np.asarray(model_params.get('v', 0, 'real_or_array'))
-        p, q = model_params.get('phi', (1, 3))
-        gauge = model_params.get('gauge', None)
-        Jx = model_params.get('Jx', 1.0, 'real')
-        Jy = model_params.get('Jy', 1.0, 'real')
+        phi_ext = model_params.get('phi_ext', expect_type='real')
+        mu = np.asarray(model_params.get('mu', expect_type='real_or_array'))
+        v = np.asarray(model_params.get('v', expect_type='real_or_array'))
+        p, q = model_params.get('phi')
+        gauge = model_params.get('gauge')
+        Jx = model_params.get('Jx', expect_type='real')
+        Jy = model_params.get('Jy', expect_type='real')
         model_params.deprecated_ignore('mx', 'my', extra_msg='This option did not affect the behavior anyway.')
 
         phases_x, phases_y = hopping_phases(
@@ -319,6 +321,8 @@ class HofstadterBosons(CouplingMPOModel):
     default_lattice = Square
     force_default_lattice = True
 
+    coupling_defaults = dict(phi_ext=0.0, mu=0.0, U=0, phi=(1, 3), gauge=None, Jx=1.0, Jy=1.0)
+
     def init_sites(self, model_params):
         Nmax = model_params.get('Nmax', 3, int)
         conserve = model_params.get('conserve', 'N', str)
@@ -328,13 +332,13 @@ class HofstadterBosons(CouplingMPOModel):
         return site
 
     def init_terms(self, model_params):
-        phi_ext = model_params.get('phi_ext', 0.0, 'real')
-        mu = np.asarray(model_params.get('mu', 0.0, 'real_or_array'))
-        U = np.asarray(model_params.get('U', 0, 'real_or_array'))
-        p, q = model_params.get('phi', (1, 3))
-        Jx = model_params.get('Jx', 1.0, 'real')
-        Jy = model_params.get('Jy', 1.0, 'real')
-        gauge = model_params.get('gauge', None)
+        phi_ext = model_params.get('phi_ext', expect_type='real')
+        mu = np.asarray(model_params.get('mu', expect_type='real_or_array'))
+        U = np.asarray(model_params.get('U', expect_type='real_or_array'))
+        p, q = model_params.get('phi')
+        Jx = model_params.get('Jx', expect_type='real')
+        Jy = model_params.get('Jy', expect_type='real')
+        gauge = model_params.get('gauge')
         model_params.deprecated_ignore('mx', 'my', extra_msg='This option did not affect the behavior anyway.')
 
         phases_x, phases_y = hopping_phases(

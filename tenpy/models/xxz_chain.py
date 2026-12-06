@@ -141,6 +141,8 @@ class XXZChain2(CouplingMPOModel, NearestNeighborModel):
     default_lattice = 'Chain'
     force_default_lattice = True
 
+    coupling_defaults = dict(Jxx=1.0, Jz=1.0, hz=0.0)
+
     def init_sites(self, model_params):
         sort_charge = model_params.get('sort_charge', True, bool)
         conserve = model_params.get('conserve', 'best', str)
@@ -150,9 +152,9 @@ class XXZChain2(CouplingMPOModel, NearestNeighborModel):
 
     def init_terms(self, model_params):
         # read out parameters
-        Jxx = model_params.get('Jxx', 1.0, 'real_or_array')
-        Jz = model_params.get('Jz', 1.0, 'real_or_array')
-        hz = model_params.get('hz', 0.0, 'real_or_array')
+        Jxx = model_params.get('Jxx', expect_type='real_or_array')
+        Jz = model_params.get('Jz', expect_type='real_or_array')
+        hz = model_params.get('hz', expect_type='real_or_array')
         # add terms
         for u in range(len(self.lat.unit_cell)):
             self.add_onsite(-hz, u, 'Sz')

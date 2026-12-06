@@ -314,6 +314,8 @@ def test_fixes_consistency_check_IrregularLattice():
     # tests if the bug reported at https://tenpy.johannes-hauschild.de/viewtopic.php?t=757 is fixed.
 
     class SpinModel_triangular_finite(tenpy.models.CouplingMPOModel):
+        coupling_defaults = {}
+
         def init_sites(self, model_params):
             return tenpy.SpinHalfSite(conserve=None, sort_charge=True)
 

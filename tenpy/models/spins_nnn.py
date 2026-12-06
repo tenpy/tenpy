@@ -86,6 +86,8 @@ class SpinChainNNN(CouplingMPOModel, NearestNeighborModel):
     default_lattice = Chain
     force_default_lattice = True
 
+    coupling_defaults = dict(Jx=1.0, Jy=1.0, Jz=1.0, Jxp=1.0, Jyp=1.0, Jzp=1.0, hx=0.0, hy=0.0, hz=0.0)
+
     def init_sites(self, model_params):
         S = model_params.get('S', 0.5, 'real')
         conserve = model_params.get('conserve', 'best', str)
@@ -105,15 +107,15 @@ class SpinChainNNN(CouplingMPOModel, NearestNeighborModel):
         return site
 
     def init_terms(self, model_params):
-        Jx = model_params.get('Jx', 1.0, 'real_or_array')
-        Jy = model_params.get('Jy', 1.0, 'real_or_array')
-        Jz = model_params.get('Jz', 1.0, 'real_or_array')
-        Jxp = model_params.get('Jxp', 1.0, 'real_or_array')
-        Jyp = model_params.get('Jyp', 1.0, 'real_or_array')
-        Jzp = model_params.get('Jzp', 1.0, 'real_or_array')
-        hx = model_params.get('hx', 0.0, 'real_or_array')
-        hy = model_params.get('hy', 0.0, 'real_or_array')
-        hz = model_params.get('hz', 0.0, 'real_or_array')
+        Jx = model_params.get('Jx', expect_type='real_or_array')
+        Jy = model_params.get('Jy', expect_type='real_or_array')
+        Jz = model_params.get('Jz', expect_type='real_or_array')
+        Jxp = model_params.get('Jxp', expect_type='real_or_array')
+        Jyp = model_params.get('Jyp', expect_type='real_or_array')
+        Jzp = model_params.get('Jzp', expect_type='real_or_array')
+        hx = model_params.get('hx', expect_type='real_or_array')
+        hy = model_params.get('hy', expect_type='real_or_array')
+        hz = model_params.get('hz', expect_type='real_or_array')
 
         # Only valid for self.lat being a Chain...
         self.add_onsite(-hx, 0, 'Sx0')
@@ -198,6 +200,8 @@ class SpinChainNNN2(CouplingMPOModel):
 
     """
 
+    coupling_defaults = dict(Jx=1.0, Jy=1.0, Jz=1.0, Jxp=1.0, Jyp=1.0, Jzp=1.0, hx=0.0, hy=0.0, hz=0.0)
+
     def init_sites(self, model_params):
         S = model_params.get('S', 0.5, 'real')
         conserve = model_params.get('conserve', 'best', str)
@@ -218,15 +222,15 @@ class SpinChainNNN2(CouplingMPOModel):
 
     def init_terms(self, model_params):
         # 0) read out/set default parameters
-        Jx = model_params.get('Jx', 1.0, 'real_or_array')
-        Jy = model_params.get('Jy', 1.0, 'real_or_array')
-        Jz = model_params.get('Jz', 1.0, 'real_or_array')
-        Jxp = model_params.get('Jxp', 1.0, 'real_or_array')
-        Jyp = model_params.get('Jyp', 1.0, 'real_or_array')
-        Jzp = model_params.get('Jzp', 1.0, 'real_or_array')
-        hx = model_params.get('hx', 0.0, 'real_or_array')
-        hy = model_params.get('hy', 0.0, 'real_or_array')
-        hz = model_params.get('hz', 0.0, 'real_or_array')
+        Jx = model_params.get('Jx', expect_type='real_or_array')
+        Jy = model_params.get('Jy', expect_type='real_or_array')
+        Jz = model_params.get('Jz', expect_type='real_or_array')
+        Jxp = model_params.get('Jxp', expect_type='real_or_array')
+        Jyp = model_params.get('Jyp', expect_type='real_or_array')
+        Jzp = model_params.get('Jzp', expect_type='real_or_array')
+        hx = model_params.get('hx', expect_type='real_or_array')
+        hy = model_params.get('hy', expect_type='real_or_array')
+        hz = model_params.get('hz', expect_type='real_or_array')
 
         for u in range(len(self.lat.unit_cell)):
             self.add_onsite(-hx, u, 'Sx')
