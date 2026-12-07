@@ -620,6 +620,55 @@ def test_expectation_value_term():
     assert abs(evsum - desired) < 1.0e-14
 
 
+@pytest.mark.parametrize(
+    'sites1, sites2',
+    [
+        ([1, 0], [0, 3]),
+        ([0, 1], [3, 0]),
+        ([0], [1, 1, 2]),
+        ([1, 1, 2], [0]),
+    ],
+)
+def test_correlation_function_site_order(sites1, sites2):
+    psi = mps.MPS.from_product_state([spin_half] * 4, ['up', 'down', 'up', 'down'], unit_cell_width=4)
+    expected = np.outer(psi.expectation_value('Sz', sites1), psi.expectation_value('Sz', sites2))
+    corr = psi.correlation_function('Sz', 'Sz', sites1, sites2)
+    npt.assert_allclose(corr, expected, atol=1.0e-12)
+
+
+@pytest.mark.parametrize('ops1, ops2', [('N', 'Cd'), ('Cd', 'N')])
+def test_correlation_function_mixed_jw(ops1, ops2):
+    # note: this test reproduces a bug. it will seem obvious that this passes in hind-sight.
+    fs = site.FermionSite(conserve='N')
+    psi = mps.MPS.from_product_state([fs] * 3, ['full', 'empty', 'empty'], unit_cell_width=3)
+    with pytest.raises(ValueError, match='operators need .JW. string'):
+        psi.correlation_function(ops1, ops2, [0], [2])
+
+
+@pytest.mark.parametrize('left_offset, right_offset', [(0, -1), (1, 0)])
+def test_term_list_correlation_default_offsets(left_offset, right_offset):
+    psi = mps.MPS.from_product_state([spin_half] * 6, ['up', 'down'] * 3, unit_cell_width=6)
+    left = [('Sz', left_offset)]
+    right = [('Sz', right_offset)]
+    expected = psi.term_correlation_function_right(left, right)
+    corr = psi.term_list_correlation_function_right(TermList([left]), TermList([right]))
+    npt.assert_allclose(corr, expected, atol=1.0e-12)
+
+
+def test_term_list_correlation_inhomogeneous_sites():
+    s1 = site.SpinHalfSite(conserve=None)
+    s2 = site.SpinHalfSite(conserve=None)
+    s1.add_op('Custom', s1.Sz)
+    s2.add_op('Custom', 2 * s2.Sz)
+    psi = mps.MPS.from_product_state([s1, s1, s2, s1], ['up'] * 4, unit_cell_width=4)
+    left = [('Sz', 0)]
+    right = [('Custom', 0)]
+    offsets = [1, 2, 3]
+    expected = psi.term_correlation_function_right(left, right, j_R=offsets)
+    corr = psi.term_list_correlation_function_right(TermList([left]), TermList([right]), j_R=offsets)
+    npt.assert_allclose(corr, expected, atol=1.0e-12)
+
+
 def test_correlation_function():
     s = spin_half
     Pup = s.Id.copy()
