@@ -12,8 +12,9 @@ from tenpy.networks import mpo, mps
 
 # All diagrams of tenpy that are fixed at import time, with the cost of their contraction order.
 # The orders are hard-coded in the diagram definitions, since lasyten does not (yet) optimize them
-# (tenpy/lasyten#168). The costs are those of the optimal order for chi >> w, d and are guarded by
-# test_contraction_cost, such that a change of a diagram (or of the default order of lasyten) shows up.
+# (tenpy/lasyten#168). The costs are those of the optimal order for chi >> w, d (for 'LP2 @ bra-W-ket3',
+# 'LP3 @ bra-W-ket2' and 'bra-W-ket3 @ RP2' only if w <= d) and are guarded by test_contraction_cost,
+# such that a change of a diagram (or of the default order of lasyten) shows up.
 # Symbols: chi = MPS bond, d = physical leg, w = MPO bond (or bond of a coupling), c = leg of a charge.
 DIAGRAMS = {
     'ZeroSiteH.op': (mps_common.ZeroSiteH.op_diagram, 'chi^4 w^1'),
