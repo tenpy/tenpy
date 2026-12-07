@@ -620,6 +620,42 @@ def test_expectation_value_term():
     assert abs(evsum - desired) < 1.0e-14
 
 
+@pytest.mark.parametrize('case', ['Cd.C', 'C.Cd'])
+@pytest.mark.parametrize('idx_order', ['ascending', 'descending'])
+@pytest.mark.parametrize('which_function', ['left', 'right'])
+def test_term_correlation_fermions(case, idx_order, which_function):
+    fs = site.FermionSite(conserve='N')
+    amplitudes = np.array([1.0, 2.0, 3.0]) + 1.0j * np.array([3.0, 4.0, 5.0])
+    amplitudes /= np.linalg.norm(amplitudes)
+    state = np.zeros((2, 2, 2), complex)
+    state[1, 0, 0], state[0, 1, 0], state[0, 0, 1] = amplitudes  # a|100> + b|010> + c|001>
+    theta = npc.Array.from_ndarray(state, [fs.leg] * 3, labels=['p0', 'p1', 'p2'])
+    psi = mps.MPS.from_full([fs] * 3, theta, unit_cell_width=3)
+
+    if which_function == 'left':
+        i_L = [0, 1] if idx_order == 'ascending' else [1, 0]
+        j_R = 2
+    elif which_function == 'right':
+        i_L = 0
+        j_R = [1, 2] if idx_order == 'ascending' else [2, 1]
+
+    if case == 'Cd.C':
+        left, right = 'Cd', 'C'
+        # On a single-particle state, for i!=j, we have
+        # <c_i^dagger c_j> = conj(amplitudes[i]) * amplitudes[j]
+        expect = np.conj(amplitudes[i_L]) * amplitudes[j_R]
+    elif case == 'C.Cd':
+        left, right = 'C', 'Cd'
+        # <c_i c_j^\dagger> = -<c_j^\dagger c_i> = -conj(amplitudes[j]) * amplitudes[i]
+        expect = -np.conj(amplitudes[j_R]) * amplitudes[i_L]
+
+    if which_function == 'left':
+        corr = psi.term_correlation_function_left([(left, 0)], [(right, 0)], i_L=i_L, j_R=j_R)
+    else:
+        corr = psi.term_correlation_function_right([(left, 0)], [(right, 0)], i_L=i_L, j_R=j_R)
+    npt.assert_allclose(corr, expect, atol=1.0e-12, rtol=0.0)
+
+
 def test_correlation_function():
     s = spin_half
     Pup = s.Id.copy()
