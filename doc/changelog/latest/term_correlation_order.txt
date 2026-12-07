@@ -1,0 +1,5 @@
+ - Fixed order of results in :meth:`~tenpy.networks.mps.BaseMPSExpectationValue.term_correlation_function_left`
+   and :meth:`~tenpy.networks.mps.BaseMPSExpectationValue.term_correlation_function_right`;
+   Before, they ignored the order of input indices and always returned them closest to farthest,
+   i.e. left-to-right for ``term_correlation_function_right`` and right-to-left for
+   ``term_correlation_function_left``

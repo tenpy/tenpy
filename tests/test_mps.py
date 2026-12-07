@@ -650,10 +650,55 @@ def test_term_correlation_fermions(case, idx_order, which_function):
         expect = -np.conj(amplitudes[j_R]) * amplitudes[i_L]
 
     if which_function == 'left':
-        corr = psi.term_correlation_function_left([(left, 0)], [(right, 0)], i_L=i_L, j_R=j_R)
+        corr = psi.term_correlation_function_left([(left, 0)], [(right, 0)], i_L=i_L, j_R=j_R, understood_ordering=True)
     else:
-        corr = psi.term_correlation_function_right([(left, 0)], [(right, 0)], i_L=i_L, j_R=j_R)
+        corr = psi.term_correlation_function_right(
+            [(left, 0)], [(right, 0)], i_L=i_L, j_R=j_R, understood_ordering=True
+        )
     npt.assert_allclose(corr, expect, atol=1.0e-12, rtol=0.0)
+
+
+@pytest.mark.parametrize('which_function', ['left', 'right', 'term_list_right'])
+@pytest.mark.filterwarnings('error:The order of term correlation results has changed:UserWarning')
+@pytest.mark.parametrize(
+    'offsets, changed',
+    [
+        ([2, 1, 0, 1], True),
+        ([0, 1, 1, 2], False),
+        ([2, 1, 1, 0], True),
+        ([1, 1], False),
+    ],
+)
+def test_term_correlation_ordering(which_function, offsets, changed):
+    psi = mps.MPS.from_product_state([spin_half] * 4, ['up', 'down', 'up', 'up'], bc='finite', unit_cell_width=4)
+    env = mps.MPSEnvironment(psi, psi)
+    psi.norm = 2.0
+    term = [('Sz', 0)]
+    if which_function == 'left':
+        changed = offsets != sorted(offsets, reverse=True)
+        kwargs = {'i_L': offsets, 'j_R': 3}
+        expected = [env.expectation_value_term([('Sz', i), ('Sz', 3)]) for i in offsets]
+        method = env.term_correlation_function_left
+    else:
+        kwargs = {'i_L': 0, 'j_R': [i + 1 for i in offsets]}
+        expected = [env.expectation_value_term([('Sz', 0), ('Sz', i + 1)]) for i in offsets]
+        if which_function == 'right':
+            method = env.term_correlation_function_right
+        else:
+            method = env.term_list_correlation_function_right
+            term = TermList([term])
+
+    if changed:
+        with pytest.warns(UserWarning, match='The order of term correlation results has changed') as caught:
+            result = method(term, term, **kwargs)
+        assert len(caught) == 1
+        assert caught[0].filename == __file__
+    else:
+        result = method(term, term, **kwargs)
+    npt.assert_allclose(result, expected)
+
+    result = method(term, term, understood_ordering=True, **kwargs)
+    npt.assert_allclose(result, expected)
 
 
 def test_correlation_function():
@@ -682,10 +727,10 @@ def test_correlation_function():
     corr1 = psi1.term_correlation_function_right([('Sz', 1)], [('Sz', -1)])
     npt.assert_almost_equal(corr1, corr1_exact[1, 2:-1])
 
-    corr1 = psi1.term_correlation_function_left([('Sz', 0)], [('Sz', 0)], range(0, 5), 5)
-    npt.assert_almost_equal(corr1[::-1], corr1_exact[:-1, 5])
-    corr1 = psi1.term_correlation_function_left([('Sz', 1)], [('Sz', 1)], range(0, 4), 4)
-    npt.assert_almost_equal(corr1[::-1], corr1_exact[1:-1, 5])
+    corr1 = psi1.term_correlation_function_left([('Sz', 0)], [('Sz', 0)], range(0, 5), 5, understood_ordering=True)
+    npt.assert_almost_equal(corr1, corr1_exact[:-1, 5])
+    corr1 = psi1.term_correlation_function_left([('Sz', 1)], [('Sz', 1)], range(0, 4), 4, understood_ordering=True)
+    npt.assert_almost_equal(corr1, corr1_exact[1:-1, 5])
 
     Sz = TermList([[('Pup', 0)], [('Pdown', 0)]], [0.5, -0.5])  # complicated way to write Sz
     corr1 = psi1.term_list_correlation_function_right(Sz, Sz)
@@ -814,7 +859,7 @@ def test_MPSEnvironment_expectation_values():
     npt.assert_almost_equal(corr_xz, corr_exact)
     # term correlation function
     right = env.term_correlation_function_right([('Sz', 0)], [('Sx', 1)])
-    left = env.term_correlation_function_left([('Sx', 0)], [('Sz', 1)], i_L=[0, 1, 2], j_R=2)
+    left = env.term_correlation_function_left([('Sx', 0)], [('Sz', 1)], i_L=[0, 1, 2], j_R=2, understood_ordering=True)
     npt.assert_almost_equal(left, [1 / 16, -1 / 16, 1 / 16])
     npt.assert_almost_equal(right, [-1 / 16, 1 / 16, -1 / 16])
 
