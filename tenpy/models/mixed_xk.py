@@ -734,7 +734,20 @@ class SpinlessMixedXKSquare(MixedXKModel):
 
         t, V : float | array
             Couplings as defined for the Hamiltonian above.
+
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.mixed_xk.SpinlessMixedXKSquare({})
+    >>> for name in ['t', 'V']:
+    ...     print(f'{name} : {model.options[name]}')
+    t : 1.0
+    V : 1.0
+
     """
+
+    coupling_defaults = dict(t=1.0, V=1.0)
 
     def init_lattice(self, model_params):
         N_orb = 1  # simplest case possible
@@ -744,8 +757,8 @@ class SpinlessMixedXKSquare(MixedXKModel):
 
     def init_terms(self, model_params):
         # Read out parameters
-        t = model_params.get('t', 1.0, 'real_or_array')
-        V = model_params.get('V', 1.0, 'real_or_array')
+        t = model_params.get('t', expect_type='real_or_array')
+        V = model_params.get('V', expect_type='real_or_array')
         xk_lat = self.lat
         Ly = xk_lat.Ly
         N_orb = xk_lat.N_orb
@@ -790,7 +803,20 @@ class HubbardMixedXKSquare(MixedXKModel):
 
         t, U : float | array
             Couplings as defined for the Hamiltonian above.
+
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.mixed_xk.HubbardMixedXKSquare({})
+    >>> for name in ['t', 'U']:
+    ...     print(f'{name} : {model.options[name]}')
+    t : 1.0
+    U : 1.0
+
     """
+
+    coupling_defaults = dict(t=1.0, U=1.0)
 
     def init_lattice(self, model_params):
         N_orb = 2  # for spin up (l=0) and down (l=1)
@@ -800,8 +826,8 @@ class HubbardMixedXKSquare(MixedXKModel):
 
     def init_terms(self, model_params):
         # Read out parameters
-        t = model_params.get('t', 1.0, 'real_or_array')
-        U = model_params.get('U', 1.0, 'real_or_array')
+        t = model_params.get('t', expect_type='real_or_array')
+        U = model_params.get('U', expect_type='real_or_array')
         xk_lat = self.lat
         Ly = xk_lat.Ly
         N_orb = xk_lat.N_orb

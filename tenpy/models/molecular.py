@@ -52,9 +52,17 @@ class MolecularModel(CouplingMPOModel):
         one_body_tensor : array
             One-body tensor with shape `(norb, norb)`.
         two_body_tensor : array
-            Two-body tensor with shape `(norb, norb, norb, norb)`.
+            Two-body tensor with shape `(norb, norb, norb, norb)`. Default is zero.
         constant : float
             Constant.
+
+    Notes
+    -----
+    The one-body tensor is a required input. The default two-body tensor is zero:
+
+    >>> model = tenpy.models.molecular.MolecularModel({'one_body_tensor': np.array([[1.0]])})
+    >>> model.options['two_body_tensor']
+    array([[[[0.]]]])
 
     """
 
@@ -65,6 +73,13 @@ class MolecularModel(CouplingMPOModel):
             raise ValueError('required parameter one_body_tensor is undefined or not an array')
         self.norb = self.one_body_tensor.shape[0]
         CouplingMPOModel.__init__(self, params)
+
+    coupling_defaults = dict(constant=0)
+
+    def init_coupling_defaults(self, params: Config) -> None:
+        super().init_coupling_defaults(params)
+        if 'two_body_tensor' not in params:
+            params.setdefault('two_body_tensor', np.zeros((self.norb,) * 4))
 
     def init_sites(self, params: Config) -> SpinHalfFermionSite:
         """Initialize sites."""
@@ -88,12 +103,8 @@ class MolecularModel(CouplingMPOModel):
     def init_terms(self, params: Config) -> None:
         """Initialize terms."""
         params.touch('one_body_tensor')  # suppress unused key warning
-        two_body_tensor = params.get(
-            'two_body_tensor',
-            np.zeros((self.norb, self.norb, self.norb, self.norb)),
-            expect_type='array',
-        )
-        constant = params.get('constant', 0, expect_type='real')
+        two_body_tensor = params.get('two_body_tensor', expect_type='array')
+        constant = params.get('constant', expect_type='real')
 
         for p in range(self.norb):
             # one-body tensor

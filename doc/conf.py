@@ -282,6 +282,7 @@ autosummary_generate = True
 todo_include_todos = True  # show todo-boxes in output
 
 # -- sphinx.ext.doctest ---------------------------------------------------
+# Note: there is a duplicate of the global_setup in conftest.py
 
 doctest_global_setup = """
 import numpy as np
