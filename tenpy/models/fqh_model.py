@@ -183,14 +183,42 @@ class FQHModel(ModelBuilder):
                     self.add_multi_site_coupling(-0.5 * Vmk, 'Cd.C.C.Cd', dx=[[m], [0], [m + k], [k]], plus_hc=True)
 
     def phi_n(self, n, x, y):
-        r"""Lowest Landau level orbital with guiding centre :math:`y = n \kappa l_B^2`.
+        return np.exp(-1j * n * self.kappa * x - 0.5 * (y - n * self.kappa) ** 2) / np.sqrt(self.Lx * np.sqrt(np.pi))
 
-        Coordinates are in units of the magnetic length :math:`l_B`.
+    def m_density(self, results, psi, simulation, results_key='one_body_density_matrix', tol=1e-8, d_max=None):
+        if results_key in results:
+            raise ValueError(f'key {results_key!r} already exists in `results`')
+        if d_max is None:
+            d_max = int(np.ceil(2 * np.sqrt(np.log(1 / tol)) / self.kappa))
+        if psi.finite:
+            d_max = min(d_max, psi.L - 1)
+        G = np.zeros((psi.L, d_max + 1), dtype=complex)
+        G[:, 0] = np.real(psi.expectation_value('N'))
+        hopping = lasy.models.hopping([psi.sites[0], psi.sites[0]], t_left=1, t_right=0)  # c^dagger_0 c_1
+        for d in range(1, d_max + 1):
+            m = np.arange(psi.L - d) if psi.finite else np.arange(psi.L)
+            G[m, d] = psi.expectation_value(hopping, sites=list(m), offsets=[0, d])
+        results[results_key] = G
 
-        .. math ::
-            \phi_n(x, y) = \frac{e^{i n \kappa x - (y - n \kappa)^2 / 2}}{\sqrt{L_x \sqrt{\pi}}}
-        """
-        return np.exp(1j * n * self.kappa * x - 0.5 * (y - n * self.kappa) ** 2) / np.sqrt(self.Lx * np.sqrt(np.pi))
+    def lll_density(self, G, x, y, periodic=None):
+        x = np.asarray(x, dtype=float)
+        y = np.asarray(y, dtype=float)
+        if periodic is None:
+            periodic = self.lattice.bc_MPS == 'infinite'
+        d_max = G.shape[1] - 1
+        if periodic:
+            n_lo = int(np.floor(y.min() / self.kappa)) - d_max - 2
+            n_hi = int(np.ceil(y.max() / self.kappa)) + d_max + 2
+            orbitals = np.arange(n_lo, n_hi + 1)
+            G = G[orbitals % G.shape[0]]
+        else:
+            orbitals = np.arange(G.shape[0])
+        phi = self.phi_n(orbitals[:, None], 0.0, y[None, :])
+        rho = np.zeros((len(x), len(y)))
+        for d in range(d_max + 1):
+            f_d = np.sum(G[: len(orbitals) - d, d, None] * phi[: len(orbitals) - d].conj() * phi[d:], axis=0)
+            rho += (1 if d == 0 else 2) * np.real(np.exp(-1j * d * self.kappa * x)[:, None] * f_d[None, :])
+        return rho
 
 
 class FQHChain(FQHModel):
