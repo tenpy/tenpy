@@ -1342,7 +1342,15 @@ class TwoSiteH(EffectiveH):
         order='Lp @ W0, Lp @ W1, Lp @ Rp',
     )
     # contract theta with one tensor at a time, from the right: cost chi^3 instead of the chi^4 of
-    # forming the operator, and the result comes out with the legs of `acts_on` in the codomain
+    # forming the operator, and the result comes out with the legs of `acts_on` in the codomain.
+    # This order is hard-coded on purpose. lasyten's greedy order (``order='greedy'``, tenpy/lasyten#168) finds the
+    # hard-coded cost (or a cheaper one) for all other fixed diagrams of tenpy at typical sizes, but not for this
+    # one: with ``dim_sizes`` it contracts ``W0 @ W1`` first, which costs up to 1.9x more for ``d >= 3`` and
+    # ``w >= 16``, and without ``dim_sizes`` it contracts ``Lp @ W0`` first (a tie with ``Lp @ theta``, broken by
+    # the position in the definition), which costs 1.4x to 4.5x more. The explicit order also fixes the layout of
+    # the result. The costs of the orders are guarded by ``test_contraction_cost`` in
+    # ``tests/test_contraction_orders.py``; the comparison with the greedy order,
+    # ``test_hardcoded_order_vs_greedy``, follows with the release of the greedy order in lasyten.
     matvec_diagram = op_diagram.add_tensor(
         tensor='theta[vL, p0, p1, vR]',
         extra_definition='theta:vL @ Lp:vR, theta:p0 @ W0:p*, theta:p1 @ W1:p*, theta:vR @ Rp:vL',
