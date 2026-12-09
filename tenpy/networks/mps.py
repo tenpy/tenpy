@@ -955,7 +955,24 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
             raise ValueError('Odd number of operators which need a Jordan Wigner string')
         return self.expectation_value_multi_sites(ops, i_min)
 
-    def term_correlation_function_right(self, term_L, term_R, i_L=0, j_R=None, autoJW=True, opstr=None):
+    @staticmethod
+    def _sort_term_correlation_offsets(offsets, descending, understood_ordering):
+        offsets = np.asarray(offsets)
+        order = np.argsort(offsets, kind='stable')
+        if descending:
+            order = order[::-1]
+        sorted_offsets = offsets[order]
+        if not understood_ordering and not np.array_equal(offsets, sorted_offsets):
+            warnings.warn(
+                'The order of term correlation results has changed: results now follow the input '
+                'offsets rather than sorted offsets. Set understood_ordering=True to suppress this warning.',
+                stacklevel=3,
+            )
+        return sorted_offsets, np.argsort(order)
+
+    def term_correlation_function_right(
+        self, term_L, term_R, i_L=0, j_R=None, autoJW=True, opstr=None, understood_ordering=False
+    ):
         """Correlation function between (multi-site) terms, moving the right term, fix left term.
 
         For ``term_L = [('A', 0), ('B', 1)]`` and ``term_R = [('C', 0), ('D', 1)]``,
@@ -979,7 +996,7 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
             Offset added to the indices of `term_L`.
         j_R : list of int | None
             List of offsets to be added to the indices of `term_R`.
-            Is sorted before use, i.e. the order is ignored.
+            Results follow the order of these offsets, including duplicates.
             For **finite** MPS, `None` defaults to ``range(j0, L)``,
             where `j0` is chosen such that `term_R` starts one site right of the `term_L`.
             For **infinite** MPS, `None` defaults to ``range(L, 11*L, L)``, i.e.,
@@ -989,6 +1006,9 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
         opstr : str
             Force an intermediate operator string to used inbetween the terms.
             Can only be used in combination with ``autoJW=False``.
+        understood_ordering : bool
+            Set to True to suppress the warning for non-ascending offsets. Previously results
+            were returned in ascending order regardless of the input order.
 
         Returns
         -------
@@ -1017,8 +1037,7 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
                 j_R = range(j0, self.L - max([t[1] for t in term_R] + [0]))
             else:
                 j_R = range(self.L, 11 * self.L, self.L)
-        else:
-            j_R = np.sort(j_R)
+        j_R, inverse_order = self._sort_term_correlation_offsets(j_R, False, understood_ordering)
         ops_R, j_min, has_extra_JW = self._term_to_ops_list(term_R, autoJW, j_R[0])
         j_min = j_min - j_R[0]
         if autoJW:
@@ -1051,13 +1070,19 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
             ops_R, _, _ = self._term_to_ops_list(term_R, autoJW, j - j_min)
             CR = self._corr_ops_RP(ops_R, j)
             result.append(npc.inner(CL, CR, axes=[['vR', 'vR*'], ['vL', 'vL*']]))
-        return self._normalize_exp_val(result)
+        return self._normalize_exp_val(result)[inverse_order]
 
-    def term_correlation_function_left(self, term_L, term_R, i_L=None, j_R=0, autoJW=True, opstr=None):
+    def term_correlation_function_left(
+        self, term_L, term_R, i_L=None, j_R=0, autoJW=True, opstr=None, understood_ordering=False
+    ):
         """Correlation function between (multi-site) terms, moving the left term, fix right term.
 
         Same as :meth:`term_correlation_function_right`, but vary index `i` of the left term
         instead of the `j` of the right term.
+
+        Results follow the order of `i_L`, including duplicates. Previously they were always
+        returned in descending order. Set ``understood_ordering=True`` to suppress the warning
+        for non-descending offsets.
         """
         assert opstr is None or not autoJW
         if i_L is None:
@@ -1065,12 +1090,11 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
                 raise ValueError('No default set for finite MPS')
             else:
                 i_L = range(-self.L, -11 * self.L, -self.L)
-        else:
-            i_L = np.sort(i_L)[::-1]
-        ops_R, j_min, has_extra_JW = self._term_to_ops_list(term_R, autoJW, j_R)
+        i_L, inverse_order = self._sort_term_correlation_offsets(i_L, True, understood_ordering)
+        ops_R, j_min, JW_from_right = self._term_to_ops_list(term_R, autoJW, j_R)
         if autoJW:
-            opstr = 'JW' if has_extra_JW else None
-        ops_L, i_min, has_extra_JW = self._term_to_ops_list(term_L, autoJW, i_L[0], has_extra_JW)
+            opstr = 'JW' if JW_from_right else None
+        ops_L, i_min, has_extra_JW = self._term_to_ops_list(term_L, autoJW, i_L[0], JW_from_right)
         i_min = i_min - i_L[0]
         if autoJW and has_extra_JW:
             raise ValueError('Odd total number of operators which need a Jordan Wigner string')
@@ -1095,12 +1119,14 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
                 CR = npc.tensordot(CR, B_bra.conj(), axes_contr)
                 j = k
             # recalculate the operators (alternatively: manually shift them)
-            ops_L, _, _ = self._term_to_ops_list(term_L, autoJW, i, has_extra_JW)
+            ops_L, _, _ = self._term_to_ops_list(term_L, autoJW, i, JW_from_right)
             CL = self._corr_ops_LP(ops_L, i + i_min)
             result.append(npc.inner(CL, CR, axes=[['vR', 'vR*'], ['vL', 'vL*']]))
-        return self._normalize_exp_val(result)
+        return self._normalize_exp_val(result)[inverse_order]
 
-    def term_list_correlation_function_right(self, term_list_L, term_list_R, i_L=0, j_R=None, autoJW=True, opstr=None):
+    def term_list_correlation_function_right(
+        self, term_list_L, term_list_R, i_L=0, j_R=None, autoJW=True, opstr=None, understood_ordering=False
+    ):
         """Correlation function between sums of multi-site terms, moving the right sum of term.
 
         Generalization of :meth:`term_correlation_function_right` to the case where
@@ -1119,7 +1145,7 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
             Offset added to all the indices of `term_list_L`.
         j_R : list of int | None
             List of offsets to be added to the indices of `term_list_R`.
-            Is sorted before use, i.e. the order is ignored.
+            Results follow the order of these offsets, including duplicates.
             For **finite** MPS, `None` defaults to ``range(j0, L)``,
             where `j0` is chosen such that `term_R` starts one site right of the `term_L`.
             For **infinite** MPS, `None` defaults to ``range(L, 11*L, L)``, i.e.,
@@ -1130,6 +1156,9 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
             Force an intermediate operator string to be used inbetween the terms.
             (Even used within the `term_list_L/R` for terms with smaller-than maximal support.)
             Can only be used in combination with ``autoJW=False``.
+        understood_ordering : bool
+            Set to True to suppress the warning for non-ascending offsets. Previously results
+            were returned in ascending order regardless of the input order.
 
         Returns
         -------
@@ -1159,8 +1188,7 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
                 j_R = range(j0, self.L - max(0, max_R))
             else:
                 j_R = range(self.L, 11 * self.L, self.L)
-        else:
-            j_R = np.sort(j_R)
+        j_R, inverse_order = self._sort_term_correlation_offsets(j_R, False, understood_ordering)
         j0 = j_R[0]
         if i_L + max_L >= j0 + min_R:
             raise ValueError('i_L/i_R not such that term_list_L is left of term_list_R')
@@ -1226,7 +1254,7 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
                     continue  # nothing to pair up with
                 res = res + strength * npc.inner(CL, CR, axes=[['vR', 'vR*'], ['vL', 'vL*']])
             result.append(res)
-        return self._normalize_exp_val(result)
+        return self._normalize_exp_val(result)[inverse_order]
 
     def _term_to_ops_list(self, term, autoJW=True, i_offset=0, JW_from_right=False):
         """Translate a `term` to a list of operators (one per site).

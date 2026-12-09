@@ -620,6 +620,84 @@ def test_expectation_value_term():
     assert abs(evsum - desired) < 1.0e-14
 
 
+@pytest.mark.parametrize('case', ['Cd.C', 'C.Cd'])
+@pytest.mark.parametrize('idx_order', ['ascending', 'descending'])
+@pytest.mark.parametrize('which_function', ['left', 'right'])
+def test_term_correlation_fermions(case, idx_order, which_function):
+    fs = site.FermionSite(conserve='N')
+    amplitudes = np.array([1.0, 2.0, 3.0]) + 1.0j * np.array([3.0, 4.0, 5.0])
+    amplitudes /= np.linalg.norm(amplitudes)
+    state = np.zeros((2, 2, 2), complex)
+    state[1, 0, 0], state[0, 1, 0], state[0, 0, 1] = amplitudes  # a|100> + b|010> + c|001>
+    theta = npc.Array.from_ndarray(state, [fs.leg] * 3, labels=['p0', 'p1', 'p2'])
+    psi = mps.MPS.from_full([fs] * 3, theta, unit_cell_width=3)
+
+    if which_function == 'left':
+        i_L = [0, 1] if idx_order == 'ascending' else [1, 0]
+        j_R = 2
+    elif which_function == 'right':
+        i_L = 0
+        j_R = [1, 2] if idx_order == 'ascending' else [2, 1]
+
+    if case == 'Cd.C':
+        left, right = 'Cd', 'C'
+        # On a single-particle state, for i!=j, we have
+        # <c_i^dagger c_j> = conj(amplitudes[i]) * amplitudes[j]
+        expect = np.conj(amplitudes[i_L]) * amplitudes[j_R]
+    elif case == 'C.Cd':
+        left, right = 'C', 'Cd'
+        # <c_i c_j^\dagger> = -<c_j^\dagger c_i> = -conj(amplitudes[j]) * amplitudes[i]
+        expect = -np.conj(amplitudes[j_R]) * amplitudes[i_L]
+
+    if which_function == 'left':
+        corr = psi.term_correlation_function_left([(left, 0)], [(right, 0)], i_L=i_L, j_R=j_R, understood_ordering=True)
+    else:
+        corr = psi.term_correlation_function_right(
+            [(left, 0)], [(right, 0)], i_L=i_L, j_R=j_R, understood_ordering=True
+        )
+    npt.assert_allclose(corr, expect, atol=1.0e-12, rtol=0.0)
+
+
+@pytest.mark.parametrize('which_function', ['left', 'right', 'term_list_right'])
+@pytest.mark.parametrize(
+    'offsets, changed',
+    [
+        ([2, 1, 0, 1], True),
+        ([0, 1, 1, 2], False),
+        ([2, 1, 1, 0], True),
+        ([1, 1], False),
+    ],
+)
+def test_term_correlation_ordering(which_function, offsets, changed):
+    psi = mps.MPS.from_product_state([spin_half] * 4, ['up', 'down', 'up', 'up'], bc='finite', unit_cell_width=4)
+    env = mps.MPSEnvironment(psi, psi)
+    psi.norm = 2.0
+    term = [('Sz', 0)]
+    if which_function == 'left':
+        changed = offsets != sorted(offsets, reverse=True)
+        kwargs = {'i_L': offsets, 'j_R': 3}
+        expected = [env.expectation_value_term([('Sz', i), ('Sz', 3)]) for i in offsets]
+        method = env.term_correlation_function_left
+    else:
+        kwargs = {'i_L': 0, 'j_R': [i + 1 for i in offsets]}
+        expected = [env.expectation_value_term([('Sz', 0), ('Sz', i + 1)]) for i in offsets]
+        if which_function == 'right':
+            method = env.term_correlation_function_right
+        else:
+            method = env.term_list_correlation_function_right
+            term = TermList([term])
+
+    if changed:
+        with pytest.warns(UserWarning, match='The order of term correlation results has changed'):
+            result = method(term, term, **kwargs)
+    else:
+        result = method(term, term, **kwargs)
+    npt.assert_allclose(result, expected)
+
+    result = method(term, term, understood_ordering=True, **kwargs)
+    npt.assert_allclose(result, expected)
+
+
 def test_correlation_function():
     s = spin_half
     Pup = s.Id.copy()
@@ -646,10 +724,10 @@ def test_correlation_function():
     corr1 = psi1.term_correlation_function_right([('Sz', 1)], [('Sz', -1)])
     npt.assert_almost_equal(corr1, corr1_exact[1, 2:-1])
 
-    corr1 = psi1.term_correlation_function_left([('Sz', 0)], [('Sz', 0)], range(0, 5), 5)
-    npt.assert_almost_equal(corr1[::-1], corr1_exact[:-1, 5])
-    corr1 = psi1.term_correlation_function_left([('Sz', 1)], [('Sz', 1)], range(0, 4), 4)
-    npt.assert_almost_equal(corr1[::-1], corr1_exact[1:-1, 5])
+    corr1 = psi1.term_correlation_function_left([('Sz', 0)], [('Sz', 0)], range(0, 5), 5, understood_ordering=True)
+    npt.assert_almost_equal(corr1, corr1_exact[:-1, 5])
+    corr1 = psi1.term_correlation_function_left([('Sz', 1)], [('Sz', 1)], range(0, 4), 4, understood_ordering=True)
+    npt.assert_almost_equal(corr1, corr1_exact[1:-1, 5])
 
     Sz = TermList([[('Pup', 0)], [('Pdown', 0)]], [0.5, -0.5])  # complicated way to write Sz
     corr1 = psi1.term_list_correlation_function_right(Sz, Sz)
@@ -778,7 +856,7 @@ def test_MPSEnvironment_expectation_values():
     npt.assert_almost_equal(corr_xz, corr_exact)
     # term correlation function
     right = env.term_correlation_function_right([('Sz', 0)], [('Sx', 1)])
-    left = env.term_correlation_function_left([('Sx', 0)], [('Sz', 1)], i_L=[0, 1, 2], j_R=2)
+    left = env.term_correlation_function_left([('Sx', 0)], [('Sz', 1)], i_L=[0, 1, 2], j_R=2, understood_ordering=True)
     npt.assert_almost_equal(left, [1 / 16, -1 / 16, 1 / 16])
     npt.assert_almost_equal(right, [-1 / 16, 1 / 16, -1 / 16])
 
