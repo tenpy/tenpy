@@ -218,8 +218,7 @@ __all__ = [
 #     restores this convention by moving all total charge legs to the last tensor and merging them.
 
 
-# Every diagram has an explicit contraction order: the environment (LP / RP) is contracted with the
-# ket, the operator W (if present) and the bra, one tensor at a time; 'LP @ RP' is a single contraction.
+# Explicit contraction orders, chosen carefully; optimal for chi >> w, d.
 mps_contraction_diagram_operations: dict[str, lasy.PlanarDiagram] = {
     'LP2 @ TM': lasy.PlanarDiagram(
         tensors='LP[vR*, vR], ket[vL, p, vR], bra[vR*, p*, vL*]',

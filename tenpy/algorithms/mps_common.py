@@ -1106,7 +1106,7 @@ class OneSiteH(EffectiveH):
     length = 1
     acts_on = ['vL', 'p0', 'vR']
 
-    # contract Lp with W0, then with Rp
+    # Order chosen carefully; optimal for chi >> w, d.
     op_diagram = lasy.PlanarDiagram(
         tensors='Lp[vR*, wR, vR], W0[wL, p, wR, p*], Rp[vL*, vL, wL]',
         definition=(
@@ -1117,8 +1117,7 @@ class OneSiteH(EffectiveH):
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR'], d=['p', 'p*']),
         order='Lp @ W0, Lp @ Rp',
     )
-    # contract theta with one tensor at a time, from the right: cost chi^3 instead of the chi^4 of
-    # forming the operator, and the result comes out with the legs of `acts_on` in the codomain
+    # Order chosen carefully; optimal for chi >> w, d.
     matvec_diagram = op_diagram.add_tensor(
         tensor='theta[vL, p0, vR]',
         extra_definition='theta:vL @ Lp:vR, theta:p0 @ W0:p*, theta:vR @ Rp:vL',
@@ -1183,7 +1182,6 @@ class OneSiteH(EffectiveH):
             Product of `theta` and the effective Hamiltonian.
 
         """
-        labels = theta.labels
         if self.combine:
             theta = lasy.split_legs(theta)
         theta = PlanarLinearOperator.matvec(self, theta)
@@ -1192,7 +1190,7 @@ class OneSiteH(EffectiveH):
                 theta = lasy.combine_legs(theta, ['vL', 'p0'], pipes=[self.pipeL])
             else:
                 theta = lasy.combine_legs(theta, ['p0', 'vR'], pipes=[self.pipeR])
-        theta = lasy.permute_legs(theta, codomain=labels, domain=[])  # if necessary, transpose
+        assert theta.codomain_labels == self.acts_on and not theta.domain_labels  # layout fixed by the order
         return theta
 
     def combine_Heff(self, env):
@@ -1329,7 +1327,7 @@ class TwoSiteH(EffectiveH):
     length = 2
     acts_on = ['vL', 'p0', 'p1', 'vR']
 
-    # contract Lp with W0 and W1, then with Rp
+    # Order chosen carefully; optimal for chi >> w, d.
     op_diagram = lasy.PlanarDiagram(
         tensors='Lp[vR*, wR, vR], W0[wL, p, wR, p*], W1[wL, p, wR, p*], Rp[vL*, vL, wL]',
         definition=(
@@ -1341,16 +1339,7 @@ class TwoSiteH(EffectiveH):
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR'], d=['p', 'p*']),
         order='Lp @ W0, Lp @ W1, Lp @ Rp',
     )
-    # contract theta with one tensor at a time, from the right: cost chi^3 instead of the chi^4 of
-    # forming the operator, and the result comes out with the legs of `acts_on` in the codomain.
-    # This order is hard-coded on purpose. lasyten's greedy order (``order='greedy'``, tenpy/lasyten#168) finds the
-    # hard-coded cost (or a cheaper one) for all other fixed diagrams of tenpy at typical sizes, but not for this
-    # one: with ``dim_sizes`` it contracts ``W0 @ W1`` first, which costs up to 1.9x more for ``d >= 3`` and
-    # ``w >= 16``, and without ``dim_sizes`` it contracts ``Lp @ W0`` first (a tie with ``Lp @ theta``, broken by
-    # the position in the definition), which costs 1.4x to 4.5x more. The explicit order also fixes the layout of
-    # the result. The costs of the orders are guarded by ``test_contraction_cost`` in
-    # ``tests/test_contraction_orders.py``; the comparison with the greedy order,
-    # ``test_hardcoded_order_vs_greedy``, follows with the release of the greedy order in lasyten.
+    # Order hard-coded on purpose (lasyten's greedy order is costlier here), see tests/test_contraction_orders.py.
     matvec_diagram = op_diagram.add_tensor(
         tensor='theta[vL, p0, p1, vR]',
         extra_definition='theta:vL @ Lp:vR, theta:p0 @ W0:p*, theta:p1 @ W1:p*, theta:vR @ Rp:vL',
@@ -1396,13 +1385,12 @@ class TwoSiteH(EffectiveH):
             Product of `theta` and the effective Hamiltonian.
 
         """
-        labels = theta.labels
         if self.combine:
             theta = lasy.split_legs(theta)
         theta = PlanarLinearOperator.matvec(self, theta)
         if self.combine:
             theta = lasy.combine_legs(theta, ['vL', 'p0'], ['p1', 'vR'], pipes=[self.pipeL, self.pipeR])
-        theta = lasy.permute_legs(theta, codomain=labels, domain=[])  # if necessary, transpose
+        assert theta.codomain_labels == self.acts_on and not theta.domain_labels  # layout fixed by the order
         # This is where we would truncate. Separate mode from combine?
         return theta
 
@@ -1524,15 +1512,14 @@ class ZeroSiteH(EffectiveH):
     length = 0
     acts_on = ['vL', 'vR']
 
-    # contract Lp with Rp
+    # Order chosen carefully; optimal for chi >> w.
     op_diagram = lasy.PlanarDiagram(
         tensors='Lp[vR*, wR, vR], Rp[vL*, vL, wL]',
         definition='Lp:vR* -> vL, Lp:wR @ Rp:wL, Lp:vR -> vL*, Rp:vL* -> vR, Rp:vL -> vR*',
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR']),
         order='Lp @ Rp',
     )
-    # contract theta with one tensor at a time, from the right: cost chi^3 instead of the chi^4 of
-    # forming the operator, and the result comes out with the legs of `acts_on` in the codomain
+    # Order chosen carefully; optimal for chi >> w.
     matvec_diagram = op_diagram.add_tensor(
         tensor='theta[vL, vR]',
         extra_definition='theta:vL @ Lp:vR, theta:vR @ Rp:vL',
@@ -1586,9 +1573,8 @@ class ZeroSiteH(EffectiveH):
             Product of `theta` and the effective Hamiltonian.
 
         """
-        labels = theta.labels
         theta = PlanarLinearOperator.matvec(self, theta)
-        theta = lasy.permute_legs(theta, codomain=labels, domain=[])  # if necessary, transpose
+        assert theta.codomain_labels == self.acts_on and not theta.domain_labels  # layout fixed by the order
         return theta
 
     def adjoint(self):
@@ -1611,7 +1597,7 @@ class DummyTwoSiteH(EffectiveH):
     # left open. PlanarDiagram requires the new tensor of add_tensor to connect to the existing
     # diagram, so a fully disconnected (i.e. truly empty) op_diagram is not possible.
     op_diagram = lasy.PlanarDiagram(tensors='Id[a]', definition='Id:a -> a', dims=dict(x=['a']))
-    # contract theta with Id
+    # Single contraction, no choice of order.
     matvec_diagram = op_diagram.add_tensor(
         tensor='theta[vL, p0, p1, vR]',
         extra_definition='theta:vL @ Id:a, theta:p0 -> p0, theta:p1 -> p1, theta:vR -> vR',

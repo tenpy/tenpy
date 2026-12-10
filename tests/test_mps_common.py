@@ -129,7 +129,7 @@ def test_two_site_h_matvec(J=1.5, g=0.9):
 
     env = MPOEnvironment(psi, H_MPO, psi)
     eff_H = TwoSiteH(env, i0=0)
-    theta = psi.get_theta(0, n=2)
+    theta = lasy.permute_legs(psi.get_theta(0, n=2), codomain=eff_H.acts_on, domain=[])  # layout expected by matvec
     got = eff_H.matvec(theta)
     got_dense = got.to_numpy(['vL', 'p0', 'p1', 'vR']).reshape(d, d)
 
