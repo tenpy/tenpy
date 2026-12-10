@@ -1173,9 +1173,9 @@ class OneSiteH(EffectiveH):
         Parameters
         ----------
         theta : :class:`~lasyten.tensors.SymmetricTensor`
-            Labels: ``vL, p0, vR`` if combine=False, ``(vL.p0), vR`` or ``vL, (p0.vR)`` if True.
+            Labels: ``vL, p0, vR`` if combine=False, ``(vL.p0), vR`` or ``vL, (p0.vR)`` if True
+            (depending on the direction of movement).
             Without combine, all legs must be in the codomain, in the order of `acts_on`.
-            (depending on the direction of movement)
 
         Returns
         -------
