@@ -1216,7 +1216,7 @@ class MPO(MPSGeometry):
         # TODO: Might be worth implementing?
         raise NotImplementedError('Could be implemented using MPOEnvironmentBuilder')
 
-    # Order chosen carefully; optimal for chi >> w, d.
+    # Order chosen on purpose; optimal for chi >> w, d.
     _variance_LP_contraction = lasy.PlanarDiagram(
         tensors='LP[vR*, wR2, wR1, vR], Bk[vL, p, vR], W1[wL, p, wR, p*], W2[wL, p, wR, p*], Bb[vR*, p*, vL*]',
         definition=(
@@ -2786,7 +2786,7 @@ class MPOEnvironment(BaseEnvironment):
 
     """
 
-    # Order chosen carefully; optimal for chi >> w, d.
+    # Order chosen on purpose; optimal for chi >> w, d.
     LP_contraction = lasy.PlanarDiagram(
         tensors='LP[vR*, wR, vR], Bk[vL, p, vR], W[wL, p, wR, p*], Bb[vR*, p*, vL*]',
         definition=(
@@ -2798,7 +2798,7 @@ class MPOEnvironment(BaseEnvironment):
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR'], d=['p', 'p*']),
         order='LP @ Bb, LP @ W, LP @ Bk',
     )
-    # Order chosen carefully; optimal for chi >> w, d.
+    # Order chosen on purpose; optimal for chi >> w, d.
     RP_contraction = lasy.PlanarDiagram(
         tensors='RP[wL, vL*, vL], Bk[vL, p, vR], W[wL, p, wR, p*], Bb[vR*, p*, vL*]',
         definition=(

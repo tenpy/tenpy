@@ -1106,7 +1106,7 @@ class OneSiteH(EffectiveH):
     length = 1
     acts_on = ['vL', 'p0', 'vR']
 
-    # Order chosen carefully; optimal for chi >> w, d.
+    # Order chosen on purpose; optimal for chi >> w, d.
     op_diagram = lasy.PlanarDiagram(
         tensors='Lp[vR*, wR, vR], W0[wL, p, wR, p*], Rp[vL*, vL, wL]',
         definition=(
@@ -1117,7 +1117,7 @@ class OneSiteH(EffectiveH):
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR'], d=['p', 'p*']),
         order='Lp @ W0, Lp @ Rp',
     )
-    # Order chosen carefully; optimal for chi >> w, d.
+    # Order chosen on purpose; optimal for chi >> w, d.
     matvec_diagram = op_diagram.add_tensor(
         tensor='theta[vL, p0, vR]',
         extra_definition='theta:vL @ Lp:vR, theta:p0 @ W0:p*, theta:vR @ Rp:vL',
@@ -1329,7 +1329,7 @@ class TwoSiteH(EffectiveH):
     length = 2
     acts_on = ['vL', 'p0', 'p1', 'vR']
 
-    # Order chosen carefully; optimal for chi >> w, d.
+    # Order chosen on purpose; optimal for chi >> w, d.
     op_diagram = lasy.PlanarDiagram(
         tensors='Lp[vR*, wR, vR], W0[wL, p, wR, p*], W1[wL, p, wR, p*], Rp[vL*, vL, wL]',
         definition=(
@@ -1516,14 +1516,14 @@ class ZeroSiteH(EffectiveH):
     length = 0
     acts_on = ['vL', 'vR']
 
-    # Order chosen carefully; optimal for chi >> w.
+    # Order chosen on purpose; optimal for chi >> w.
     op_diagram = lasy.PlanarDiagram(
         tensors='Lp[vR*, wR, vR], Rp[vL*, vL, wL]',
         definition='Lp:vR* -> vL, Lp:wR @ Rp:wL, Lp:vR -> vL*, Rp:vL* -> vR, Rp:vL -> vR*',
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR']),
         order='Lp @ Rp',
     )
-    # Order chosen carefully; optimal for chi >> w.
+    # Order chosen on purpose; optimal for chi >> w.
     matvec_diagram = op_diagram.add_tensor(
         tensor='theta[vL, vR]',
         extra_definition='theta:vL @ Lp:vR, theta:vR @ Rp:vL',

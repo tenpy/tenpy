@@ -218,7 +218,7 @@ __all__ = [
 #     restores this convention by moving all total charge legs to the last tensor and merging them.
 
 
-# Explicit contraction orders, chosen carefully; optimal for chi >> w, d (and w <= d for some W diagrams).
+# Explicit contraction orders, chosen on purpose; optimal for chi >> w, d (and w <= d for some W diagrams).
 mps_contraction_diagram_operations: dict[str, lasy.PlanarDiagram] = {
     'LP2 @ TM': lasy.PlanarDiagram(
         tensors='LP[vR*, vR], ket[vL, p, vR], bra[vR*, p*, vL*]',
