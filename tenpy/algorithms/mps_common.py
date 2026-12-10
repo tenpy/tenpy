@@ -1173,7 +1173,8 @@ class OneSiteH(EffectiveH):
         Parameters
         ----------
         theta : :class:`~lasyten.tensors.SymmetricTensor`
-            Labels: ``vL, p0, vR`` if combine=False, ``(vL.p0), vR`` or ``vL, (p0.vR)`` if True
+            Labels: ``vL, p0, vR`` if combine=False, ``(vL.p0), vR`` or ``vL, (p0.vR)`` if True.
+            Without combine, all legs must be in the codomain, in the order of `acts_on`.
             (depending on the direction of movement)
 
         Returns
@@ -1190,7 +1191,8 @@ class OneSiteH(EffectiveH):
                 theta = lasy.combine_legs(theta, ['vL', 'p0'], pipes=[self.pipeL])
             else:
                 theta = lasy.combine_legs(theta, ['p0', 'vR'], pipes=[self.pipeR])
-        assert theta.codomain_labels == self.acts_on and not theta.domain_labels  # layout fixed by the order
+        # the contraction keeps the layout of theta
+        assert self.combine or (theta.codomain_labels == self.acts_on and not theta.domain_labels)
         return theta
 
     def combine_Heff(self, env):
@@ -1377,7 +1379,8 @@ class TwoSiteH(EffectiveH):
         Parameters
         ----------
         theta : :class:`~lasyten.tensors.SymmetricTensor`
-            Labels: ``vL, p0, p1, vR`` if combine=False, ``(vL.p0), (p1.vR)`` if True
+            Labels: ``vL, p0, p1, vR`` if combine=False, ``(vL.p0), (p1.vR)`` if True.
+            Without combine, all legs must be in the codomain, in the order of `acts_on`.
 
         Returns
         -------
@@ -1390,7 +1393,8 @@ class TwoSiteH(EffectiveH):
         theta = PlanarLinearOperator.matvec(self, theta)
         if self.combine:
             theta = lasy.combine_legs(theta, ['vL', 'p0'], ['p1', 'vR'], pipes=[self.pipeL, self.pipeR])
-        assert theta.codomain_labels == self.acts_on and not theta.domain_labels  # layout fixed by the order
+        # the contraction keeps the layout of theta
+        assert self.combine or (theta.codomain_labels == self.acts_on and not theta.domain_labels)
         # This is where we would truncate. Separate mode from combine?
         return theta
 
@@ -1565,7 +1569,7 @@ class ZeroSiteH(EffectiveH):
         Parameters
         ----------
         theta : :class:`~lasyten.tensors.SymmetricTensor`
-            Labels: ``vL, vR``.
+            Labels: ``vL, vR``, all legs in the codomain, in the order of `acts_on`.
 
         Returns
         -------
@@ -1574,7 +1578,8 @@ class ZeroSiteH(EffectiveH):
 
         """
         theta = PlanarLinearOperator.matvec(self, theta)
-        assert theta.codomain_labels == self.acts_on and not theta.domain_labels  # layout fixed by the order
+        # the contraction keeps the layout of theta
+        assert theta.codomain_labels == self.acts_on and not theta.domain_labels
         return theta
 
     def adjoint(self):
