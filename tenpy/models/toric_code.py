@@ -121,7 +121,7 @@ class ToricCode(CouplingMPOModel):
         sort_charge : bool
             Whether to sort by charges of physical legs. `True` by default.
         Jv, Jp : float | array
-            Couplings as defined for the Hamiltonian above.
+            Couplings as defined for the Hamiltonian above. Defaults to the standard ``Jv=Jp=1``.
         order : str
             The order of the lattice sites in the lattice, see :class:`DualSquare`.
         bc_y : ``"open" | "periodic"``
@@ -136,10 +136,22 @@ class ToricCode(CouplingMPOModel):
             The MPS is still "open", so this will introduce long-range couplings between the
             first and last sites of the MPS, and require **squared** MPS bond-dimensions.
 
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.toric_code.ToricCode({})
+    >>> for name in ['Jv', 'Jp']:
+    ...     print(f'{name} : {model.options[name]}')
+    Jv : 1.0
+    Jp : 1.0
+
     """
 
     default_lattice = DualSquare
     force_default_lattice = True
+
+    coupling_defaults = dict(Jv=1.0, Jp=1.0)
 
     def init_sites(self, model_params):
         conserve = model_params.get('conserve', 'parity', str)
@@ -148,8 +160,8 @@ class ToricCode(CouplingMPOModel):
         return site
 
     def init_terms(self, model_params):
-        Jv = np.asarray(model_params.get('Jv', 1.0, 'real_or_array'))
-        Jp = np.asarray(model_params.get('Jp', 1.0, 'real_or_array'))
+        Jv = np.asarray(model_params.get('Jv', expect_type='real_or_array'))
+        Jp = np.asarray(model_params.get('Jp', expect_type='real_or_array'))
         # vertex/star term
         self.add_multi_coupling(
             -Jv, [('Sigmax', [0, 0], 1), ('Sigmax', [0, 0], 0), ('Sigmax', [-1, 0], 1), ('Sigmax', [0, -1], 0)]

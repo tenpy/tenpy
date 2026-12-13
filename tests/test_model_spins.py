@@ -1,9 +1,10 @@
 # Copyright (C) TeNPy Developers, Apache license
 import numpy as np
+import pytest
 from test_model import check_general_model
 
 from tenpy.algorithms.exact_diag import ExactDiag
-from tenpy.models import spins
+from tenpy.models import spins, spins_nnn
 
 
 def test_SpinModel():
@@ -23,6 +24,22 @@ def test_SpinChain():
         },
         {'conserve': [None, 'parity'], 'bc_MPS': ['finite', 'infinite']},
     )
+
+
+@pytest.mark.parametrize(
+    'model_class, L, x, y',
+    [
+        (spins.SpinChain, 2, 'Jx', 'Jy'),
+        (spins_nnn.SpinChainNNN, 2, 'Jxp', 'Jyp'),
+        (spins_nnn.SpinChainNNN2, 4, 'Jxp', 'Jyp'),
+    ],
+)
+def test_best_conservation_with_default_exchange(model_class, L, x, y):
+    # Omitting the unit transverse coupling must give the same MPO as setting it.
+    implicit = model_class({'L': L, x: 0.0})
+    explicit = model_class({'L': L, x: 0.0, y: 1.0})
+    assert implicit.H_MPO.is_equal(explicit.H_MPO)
+    np.testing.assert_array_equal(implicit.lat.unit_cell[0].leg.chinfo.mod, [2])
 
 
 def test_DipolarSpinChain():

@@ -49,7 +49,19 @@ class TFIModel(CouplingMPOModel):
             Coupling as defined for the Hamiltonian above.
             Defaults to ``J=g=1``
 
+    Notes
+    -----
+    The default couplings are:
+
+    >>> M = tenpy.models.tf_ising.TFIChain({})
+    >>> for n in ['J', 'g']:
+    ...     print(f'{n} : {M.options[n]}')
+    J : 1.0
+    g : 1.0
+
     """
+
+    coupling_defaults = dict(J=1.0, g=1.0)
 
     def init_sites(self, model_params):
         conserve = model_params.get('conserve', 'parity', str)
@@ -62,8 +74,8 @@ class TFIModel(CouplingMPOModel):
         return site
 
     def init_terms(self, model_params):
-        J = np.asarray(model_params.get('J', 1.0, 'real_or_array'))
-        g = np.asarray(model_params.get('g', 1.0, 'real_or_array'))
+        J = np.asarray(model_params.get('J', expect_type='real_or_array'))
+        g = np.asarray(model_params.get('g', expect_type='real_or_array'))
         for u in range(len(self.lat.unit_cell)):
             self.add_onsite(-g, u, 'Sigmaz')
         for u1, u2, dx in self.lat.pairs['nearest_neighbors']:

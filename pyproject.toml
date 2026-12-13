@@ -175,6 +175,9 @@ ignore = [
     "E501",  # line too long
     "UP009",  # UTF-8 encoding declaration is unnecessary
 ]
+"conftest.py" = [
+    "D",  # docstrings
+]
 
 [tool.ruff.format]
 quote-style = "single"

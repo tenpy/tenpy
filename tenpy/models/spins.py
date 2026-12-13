@@ -48,16 +48,37 @@ class SpinModel(CouplingMPOModel):
             Coupling as defined for the Hamiltonian above.
             Defaults to Heisenberg ``Jx=Jy=Jz=1.`` with other couplings 0.
 
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.spins.SpinModel({})
+    >>> for name in ['Jx', 'Jy', 'Jz', 'hx', 'hy', 'hz', 'muJ', 'D', 'E']:
+    ...     print(f'{name} : {model.options[name]}')
+    Jx : 1.0
+    Jy : 1.0
+    Jz : 1.0
+    hx : 0.0
+    hy : 0.0
+    hz : 0.0
+    muJ : 0.0
+    D : 0.0
+    E : 0.0
+
     """
+
+    coupling_defaults = dict(Jx=1.0, Jy=1.0, Jz=1.0, hx=0.0, hy=0.0, hz=0.0, D=0.0, E=0.0, muJ=0.0)
 
     def init_sites(self, model_params):
         S = model_params.get('S', 0.5, 'real')
         conserve = model_params.get('conserve', 'best', str)
         if conserve == 'best':
             # check how much we can conserve
-            if not model_params.any_nonzero([('Jx', 'Jy'), 'hx', 'hy', 'E'], 'check Sz conservation'):
+            if not model_params.any_nonzero(
+                [('Jx', 'Jy'), 'hx', 'hy', 'E'], 'check Sz conservation', assume_zero=False
+            ):
                 conserve = 'Sz'
-            elif not model_params.any_nonzero(['hx', 'hy'], 'check parity conservation'):
+            elif not model_params.any_nonzero(['hx', 'hy'], 'check parity conservation', assume_zero=False):
                 conserve = 'parity'
             else:
                 conserve = None
@@ -67,15 +88,15 @@ class SpinModel(CouplingMPOModel):
         return site
 
     def init_terms(self, model_params):
-        Jx = model_params.get('Jx', 1.0, 'real_or_array')
-        Jy = model_params.get('Jy', 1.0, 'real_or_array')
-        Jz = model_params.get('Jz', 1.0, 'real_or_array')
-        hx = model_params.get('hx', 0.0, 'real_or_array')
-        hy = model_params.get('hy', 0.0, 'real_or_array')
-        hz = model_params.get('hz', 0.0, 'real_or_array')
-        D = model_params.get('D', 0.0, 'real_or_array')
-        E = model_params.get('E', 0.0, 'real_or_array')
-        muJ = model_params.get('muJ', 0.0, 'real_or_array')
+        Jx = model_params.get('Jx', expect_type='real_or_array')
+        Jy = model_params.get('Jy', expect_type='real_or_array')
+        Jz = model_params.get('Jz', expect_type='real_or_array')
+        hx = model_params.get('hx', expect_type='real_or_array')
+        hy = model_params.get('hy', expect_type='real_or_array')
+        hz = model_params.get('hz', expect_type='real_or_array')
+        D = model_params.get('D', expect_type='real_or_array')
+        E = model_params.get('E', expect_type='real_or_array')
+        muJ = model_params.get('muJ', expect_type='real_or_array')
 
         # (u is always 0 as we have only one site in the unit cell)
         for u in range(len(self.lat.unit_cell)):
@@ -138,7 +159,19 @@ class DipolarSpinChain(CouplingMPOModel):
         J3, J4 : float | array
             Coupling as defined for the Hamiltonian above.
 
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.spins.DipolarSpinChain({})
+    >>> for name in ['J3', 'J4']:
+    ...     print(f'{name} : {model.options[name]}')
+    J3 : 1
+    J4 : 0
+
     """
+
+    coupling_defaults = dict(J3=1, J4=0)
 
     def init_lattice(self, model_params):
         """Initialize a 1D lattice"""
@@ -158,7 +191,7 @@ class DipolarSpinChain(CouplingMPOModel):
 
     def init_terms(self, model_params):
         """Add the onsite and coupling terms to the model"""
-        J3 = model_params.get('J3', 1)
-        J4 = model_params.get('J4', 0)
+        J3 = model_params.get('J3')
+        J4 = model_params.get('J4')
         self.add_multi_coupling(-J3, [('Sp', 0, 0), ('Sm', 1, 0), ('Sm', 1, 0), ('Sp', 2, 0)], plus_hc=True)
         self.add_multi_coupling(-J4, [('Sp', 0, 0), ('Sm', 1, 0), ('Sm', 2, 0), ('Sp', 3, 0)], plus_hc=True)

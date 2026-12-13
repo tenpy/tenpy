@@ -57,7 +57,21 @@ class BoseHubbardModel(CouplingMPOModel):
             'across' the periodic boundary are modified such that particles hopping around the
             circumference of the cylinder acquire a phase ``2 pi phi_ext``.
 
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.hubbard.BoseHubbardModel({})
+    >>> for name in ['t', 'U', 'V', 'mu']:
+    ...     print(f'{name} : {model.options[name]}')
+    t : 1.0
+    U : 0.0
+    V : 0.0
+    mu : 0
+
     """
+
+    coupling_defaults = dict(t=1.0, U=0.0, V=0.0, mu=0, phi_ext=None)
 
     def init_sites(self, model_params):
         n_max = model_params.get('n_max', 3, int)
@@ -71,11 +85,11 @@ class BoseHubbardModel(CouplingMPOModel):
 
     def init_terms(self, model_params):
         # 0) Read and set parameters.
-        t = model_params.get('t', 1.0, 'real_or_array')
-        U = model_params.get('U', 0.0, 'real_or_array')
-        V = model_params.get('V', 0.0, 'real_or_array')
-        mu = model_params.get('mu', 0, 'real_or_array')
-        phi_ext = model_params.get('phi_ext', None, 'real')
+        t = model_params.get('t', expect_type='real_or_array')
+        U = model_params.get('U', expect_type='real_or_array')
+        V = model_params.get('V', expect_type='real_or_array')
+        mu = model_params.get('mu', expect_type='real_or_array')
+        phi_ext = model_params.get('phi_ext', expect_type='real')
         for u in range(len(self.lat.unit_cell)):
             self.add_onsite(-mu - U / 2.0, u, 'N')
             self.add_onsite(U / 2.0, u, 'NN')
@@ -175,7 +189,21 @@ class FermiHubbardModel(CouplingMPOModel):
             'across' the periodic boundary are modified such that particles hopping around the
             circumference of the cylinder acquire a phase ``2 pi phi_ext``.
 
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.hubbard.FermiHubbardModel({})
+    >>> for name in ['t', 'U', 'V', 'mu']:
+    ...     print(f'{name} : {model.options[name]}')
+    t : 1.0
+    U : 0
+    V : 0
+    mu : 0.0
+
     """
+
+    coupling_defaults = dict(t=1.0, U=0, V=0, mu=0.0, phi_ext=None)
 
     def init_sites(self, model_params):
         cons_N = model_params.get('cons_N', 'N', str)
@@ -185,11 +213,11 @@ class FermiHubbardModel(CouplingMPOModel):
 
     def init_terms(self, model_params):
         # 0) Read out/set default parameters.
-        t = model_params.get('t', 1.0, 'real_or_array')
-        U = model_params.get('U', 0, 'real_or_array')
-        V = model_params.get('V', 0, 'real_or_array')
-        mu = model_params.get('mu', 0.0, 'real_or_array')
-        phi_ext = model_params.get('phi_ext', None, 'real')
+        t = model_params.get('t', expect_type='real_or_array')
+        U = model_params.get('U', expect_type='real_or_array')
+        V = model_params.get('V', expect_type='real_or_array')
+        mu = model_params.get('mu', expect_type='real_or_array')
+        phi_ext = model_params.get('phi_ext', expect_type='real')
 
         for u in range(len(self.lat.unit_cell)):
             self.add_onsite(-mu, u, 'Ntot')
@@ -239,7 +267,21 @@ class FermiHubbardModel2(CouplingMPOModel):
     .. cfg:config :: FermiHubbardModel2
         include: FermiHubbardModel
 
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.hubbard.FermiHubbardModel2({})
+    >>> for name in ['t', 'U', 'V', 'mu']:
+    ...     print(f'{name} : {model.options[name]}')
+    t : 1.0
+    U : 0
+    V : 0
+    mu : 0.0
+
     """
+
+    coupling_defaults = dict(t=1.0, U=0, V=0, mu=0.0, phi_ext=None)
 
     def init_sites(self, model_params):
         cons_N = model_params.get('cons_N', 'N', str)
@@ -250,11 +292,11 @@ class FermiHubbardModel2(CouplingMPOModel):
         # based on the lattice specified in the model parameters
 
     def init_terms(self, model_params):
-        t = model_params.get('t', 1.0, 'real_or_array')
-        U = model_params.get('U', 0, 'real_or_array')
-        V = model_params.get('V', 0, 'real_or_array')
-        mu = model_params.get('mu', 0.0, 'real_or_array')
-        phi_ext = model_params.get('phi_ext', None, 'real')
+        t = model_params.get('t', expect_type='real_or_array')
+        U = model_params.get('U', expect_type='real_or_array')
+        V = model_params.get('V', expect_type='real_or_array')
+        mu = model_params.get('mu', expect_type='real_or_array')
+        phi_ext = model_params.get('phi_ext', expect_type='real')
 
         for u in range(len(self.lat.unit_cell)):
             self.add_onsite(-mu, u, 'N')
@@ -300,7 +342,21 @@ class DipolarBoseHubbardChain(CouplingMPOModel):
         t, t4, U, mu : float | array
             Couplings as defined in the Hamiltonian above. Note the signs!
 
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.hubbard.DipolarBoseHubbardChain({})
+    >>> for name in ['t', 't4', 'U', 'mu']:
+    ...     print(f'{name} : {model.options[name]}')
+    t : 1
+    t4 : 0
+    U : 1
+    mu : 0
+
     """
+
+    coupling_defaults = dict(U=1, t=1, t4=0, mu=0)
 
     def init_lattice(self, model_params):
         """Initialize a 1D lattice"""
@@ -319,10 +375,10 @@ class DipolarBoseHubbardChain(CouplingMPOModel):
 
     def init_terms(self, model_params):
         """Add the onsite and coupling terms to the model"""
-        U = model_params.get('U', 1)
-        t = model_params.get('t', 1)
-        t4 = model_params.get('t4', 0)
-        mu = model_params.get('mu', 0)
+        U = model_params.get('U')
+        t = model_params.get('t')
+        t4 = model_params.get('t4')
+        mu = model_params.get('mu')
 
         # dipole hopping
         self.add_multi_coupling(-t, [('Bd', 0, 0), ('B', 1, 0), ('B', 1, 0), ('Bd', 2, 0)], plus_hc=True)

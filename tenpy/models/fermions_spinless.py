@@ -52,7 +52,20 @@ class FermionModel(CouplingMPOModel):
             Hopping amplitudes for bonds 'across' the periodic boundary are modified such that
             particles hopping around the circumference of the cylinder acquire a phase `phi_ext`.
 
+    Notes
+    -----
+    The default couplings are:
+
+    >>> model = tenpy.models.fermions_spinless.FermionModel({})
+    >>> for name in ['J', 'V', 'mu']:
+    ...     print(f'{name} : {model.options[name]}')
+    J : 1.0
+    V : 1.0
+    mu : 0.0
+
     """
+
+    coupling_defaults = dict(J=1.0, V=1.0, mu=0.0, phi_ext=None)
 
     def init_sites(self, model_params):
         conserve = model_params.get('conserve', 'N', str)
@@ -63,10 +76,10 @@ class FermionModel(CouplingMPOModel):
         return site
 
     def init_terms(self, model_params):
-        J = model_params.get('J', 1.0, 'real_or_array')
-        V = model_params.get('V', 1.0, 'real_or_array')
-        mu = model_params.get('mu', 0.0, 'real_or_array')
-        phi_ext = model_params.get('phi_ext', None, 'real')
+        J = model_params.get('J', expect_type='real_or_array')
+        V = model_params.get('V', expect_type='real_or_array')
+        mu = model_params.get('mu', expect_type='real_or_array')
+        phi_ext = model_params.get('phi_ext', expect_type='real')
         for u in range(len(self.lat.unit_cell)):
             self.add_onsite(-mu, u, 'N')
         for u1, u2, dx in self.lat.pairs['nearest_neighbors']:
