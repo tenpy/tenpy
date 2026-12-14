@@ -775,7 +775,7 @@ class CouplingTerms(Terms):
         assert self.L == graph.L
         # structure of coupling terms:
         for strength, (i, j), coupling_name in self:
-            elementary_couplings = model.couplings[coupling_name].elementary_decomposition()
+            elementary_couplings = model.get_coupling(coupling_name, [i, j]).elementary_decomposition()
             for n, c in enumerate(elementary_couplings):
                 label = f'{coupling_name}#{n}#{int(i)}_{int(j)}'  # some (probably) unique label
                 graph.add_elementary_two_site_coupling(i, j, coupling=c, strength=strength, label=label)
@@ -814,9 +814,7 @@ class CouplingTerms(Terms):
         for strength, (i, j), coupling_name in self:
             if j != i + 1:
                 raise ValueError('not nearest neighbor')
-            if not sites[i].symmetry.trivial_shift:
-                raise NotImplementedError
-            h = model.couplings[coupling_name].to_tensor()
+            h = model.get_coupling(coupling_name, [i, j]).to_tensor()
             H_bond[j % self.L] = add_with_None_0(H_bond[j % self.L], strength * h)
         assert all(h is None or h.labels.are('p0', 'p1', 'p1*', 'p0*', planar=True) for h in H_bond)
         return H_bond
@@ -977,7 +975,7 @@ class MultiCouplingTerms(Terms):
 
     def add_to_graph(self, graph: MPOGraph, model: CouplingModel):
         for strength, ijkl, name in self:
-            elementary_couplings = model.couplings[name].elementary_decomposition()
+            elementary_couplings = model.get_coupling(name, ijkl).elementary_decomposition()
             for n, c in enumerate(elementary_couplings):
                 label = f'{name}#{n}#{"_".join(map(str, ijkl))}'  # some (probably) unique label
                 graph.add_elementary_multi_coupling(ijkl, c, strength, label)
@@ -1229,6 +1227,8 @@ class ExponentiallyDecayingTerms(Terms):
             overbraid = True  # it doesnt matter
         else:
             raise NotImplementedError  # TODO how do we specify??
+        if not model.symmetry.trivial_shift and not self.is_empty:
+            raise NotImplementedError('Exponentially decaying couplings with shift symmetry')
 
         assert self.L == graph.L
         finite = graph.bc == 'finite'
