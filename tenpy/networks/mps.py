@@ -338,6 +338,8 @@ class MPSGeometry:
         self.sites = list(sites)
         self.symmetry = self.sites[0].symmetry
         self.bc = bc
+        if not self.symmetry.trivial_shift and bc == 'infinite':
+            raise NotImplementedError('TODO: shift-symmetry for infinite boundary conditions')
         if unit_cell_width is None:
             msg = (
                 'unit_cell_width is a new argument for MPS and similar classes. '
@@ -658,11 +660,11 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
         res = []
         for site, offset in zip(sites, offsets):
             actual_sites = [site + i for i in offset]
-            op = self.get_op([op], actual_sites[0])
-            if isinstance(op, lasy.Coupling):
-                res.append(self._expectation_value_coupling(bra=bra, ket=ket, op=op, sites=actual_sites))
+            op_i = self.get_op([op], actual_sites[0])
+            if isinstance(op_i, lasy.Coupling):
+                res.append(self._expectation_value_coupling(bra=bra, ket=ket, op=op_i, sites=actual_sites))
             else:
-                res.append(self._expectation_value_onsite_op(bra=bra, ket=ket, op=op, site=actual_sites[0]))
+                res.append(self._expectation_value_onsite_op(bra=bra, ket=ket, op=op_i, site=actual_sites[0]))
         return self._normalize_exp_val(res, return_scalar=return_scalar)
 
     def expectation_value_tensor(
@@ -1189,13 +1191,13 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
                     break
                 if hermitian and y < x:
                     continue
-                op1 = self.get_op([op1], sites_i[0], return_four_legged=True)
-                if not isinstance(op1, lasy.Coupling):
-                    op1 = lasy.Coupling([self.sites[s] for s in sites_i], [op1])
-                op2 = self.get_op([op2], sites_j[0], return_four_legged=True)
-                if not isinstance(op2, lasy.Coupling):
-                    op2 = lasy.Coupling([self.sites[s] for s in sites_j], [op2])
-                op_combined, sites_combined = self._multiply_couplings(op1, op2, sites_i, sites_j)
+                op1_c = self.get_op([op1], sites_i[0], return_four_legged=True)
+                if not isinstance(op1_c, lasy.Coupling):
+                    op1_c = lasy.Coupling([self.sites[s] for s in sites_i], [op1_c])
+                op2_c = self.get_op([op2], sites_j[0], return_four_legged=True)
+                if not isinstance(op2_c, lasy.Coupling):
+                    op2_c = lasy.Coupling([self.sites[s] for s in sites_j], [op2_c])
+                op_combined, sites_combined = self._multiply_couplings(op1_c, op2_c, sites_i, sites_j)
                 C[x, y] = self.expectation_value(op=op_combined, sites=0, offsets=sites_combined)[0]
                 if hermitian:
                     C[y, x] = C[x, y].conj()
@@ -2034,11 +2036,12 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
             )
             current_site += translate
 
+            op_R_i = op_R
             if not isinstance(op_R, list):
-                op_R = self.get_op([op_R], sites_R[i, 0], return_four_legged=True)
-                op_R = op_R.factorization if isinstance(op_R, lasy.Coupling) else [op_R]
+                op_R_i = self.get_op([op_R], sites_R[i, 0], return_four_legged=True)
+                op_R_i = op_R_i.factorization if isinstance(op_R_i, lasy.Coupling) else [op_R_i]
             res_i = self._contract_tensors_LP(
-                LP=LP, bra=bra, ket=ket, ops=op_R, sites=sites_R[i, :], form_on_first_site='B'
+                LP=LP, bra=bra, ket=ket, ops=op_R_i, sites=sites_R[i, :], form_on_first_site='B'
             )
             res_i = lasy.squeeze_legs(res_i, 'wR')
             RP = self.get_RP(sites_R[i, -1])
@@ -2081,11 +2084,12 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
             )
             current_site -= translate
 
+            op_L_i = op_L
             if not isinstance(op_L, list):
-                op_L = self.get_op([op_L], sites_L[i, 0], return_four_legged=True)
-                op_L = op_L.factorization if isinstance(op_L, lasy.Coupling) else [op_L]
+                op_L_i = self.get_op([op_L], sites_L[i, 0], return_four_legged=True)
+                op_L_i = op_L_i.factorization if isinstance(op_L_i, lasy.Coupling) else [op_L_i]
             res_i = self._contract_tensors_RP(
-                RP=RP, bra=bra, ket=ket, ops=op_L, sites=sites_L[i, :], form_on_first_site='Th'
+                RP=RP, bra=bra, ket=ket, ops=op_L_i, sites=sites_L[i, :], form_on_first_site='Th'
             )
             res_i = lasy.squeeze_legs(res_i, 'wL')
             LP = self.get_LP(sites_L[i, 0])
@@ -2314,6 +2318,14 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
         warnings.warn(msg, category=FutureWarning, stacklevel=2)
         return self._to_valid_site_index(i)
 
+    def _op_fits_site(self, op: lasy.Coupling | lasy.Tensor, i: int) -> bool:
+        """If (the first site of) `op` acts on the leg of site `i`, i.e. needs no shift."""
+        if isinstance(op, lasy.Coupling):
+            leg = op.sites[0].leg
+        else:
+            leg = op.get_leg('p' if 'p' in op.labels else 'p0')
+        return leg == self.get_site(i).leg
+
     def get_op(
         self, op_list: list[str | lasy.Coupling | lasy.Tensor | None], i: int, return_four_legged: bool = False
     ) -> lasy.Coupling | lasy.Tensor | None:
@@ -2345,12 +2357,20 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
         op = op_list[i_in_op_list]
         if isinstance(op, str):
             op = self.get_site(i).get_op(op)
-        if op is not None:
-            sym = op.sites[0].symmetry if isinstance(op, lasy.Coupling) else op.symmetry
-            if not sym.trivial_shift:
-                # TODO this was an elif before. Should we ignore shifts for onsite operators?
-                # shift every tensor in a coupling?
-                raise NotImplementedError('TODO: shift-symmetry')
+        elif op is not None and not self.symmetry.trivial_shift and not self._op_fits_site(op, i):
+            N_rings_per_op_list, remainder = divmod(len(op_list), self.N_sites_per_hor_spacing)
+            if remainder != 0:
+                msg = (
+                    f'For a symmetry with non-trivial shift, need to specify operators for a '
+                    f'whole number of rings. That is len(op_list) needs to be a multiple '
+                    f'of {self.N_sites_per_hor_spacing}.'
+                )
+                raise ValueError(msg)
+            dx_0 = num_unit_cells * self.unit_cell_width + num_op_lists * N_rings_per_op_list
+            if isinstance(op, lasy.Coupling):
+                op = op.shifted([dx_0])
+            else:
+                op = lasy.shift_sectors(op, [dx_0])
         if return_four_legged and isinstance(op, lasy.Tensor):
             if isinstance(op, lasy.DiagonalTensor):
                 op = op.as_SymmetricTensor()
@@ -2495,7 +2515,7 @@ class MPS(BaseMPSExpectationValue):
                 'boundary conditions is not yet extensively tested. '
                 'Proceed with care, and compare to simulations without that symmetry enforced. '
             )
-            if isinstance(self.symmetry, DipolarChargeInfo):  # TODO
+            if any(isinstance(f, lasy.symmetries.DipolarAbelianGroup) for f in self.symmetry.factors):
                 msg += (
                     'Note also that dipole symmetries tend to fragment the Hilbert space and '
                     'it is vital to select an initial state in the correct charge sector. '
