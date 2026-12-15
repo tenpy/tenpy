@@ -175,12 +175,7 @@ class DipolarSpinChain(ModelBuilder):
 
     .. math ::
         H = - \mathtt{J3} \sum_{i} (S^+_i (S^-_{i + 1})^2 S^+_{i + 2} + \mathrm{h.c.})
-            - \mathtt{J4} \sum_{i} (S^+_i S^-_{i + 1} S^-_{i + 2} S^+_{i + 2} + \mathrm{h.c.})
-
-    .. note ::
-        Dipole ("dipole"-)conservation is not (yet) supported by the lasyten-based symmetry
-        framework, so ``conserve='dipole'`` is currently unavailable. This class otherwise
-        works with the symmetries that :class:`~lasyten.models.sites.SpinSite` does support.
+            - \mathtt{J4} \sum_{i} (S^+_i S^-_{i + 1} S^-_{i + 2} S^+_{i + 3} + \mathrm{h.c.})
 
     Parameters
     ----------
@@ -195,9 +190,10 @@ class DipolarSpinChain(ModelBuilder):
         S : {0.5, 1, 1.5, 2, ...}
             The 2S+1 local states range from m = -S, -S+1, ... +S.
             Defaults to ``S=1``.
-        conserve : 'best' | 'Sz' | 'parity' | None
+        conserve : 'best' | 'dipole' | 'Sz' | 'parity' | None
             What should be conserved. See :class:`~lasyten.models.sites.SpinSite`.
-            For ``'best'``, we preserve ``'Sz'``.
+            Note that dipole conservation necessarily includes Sz conservation.
+            For ``'best'``, we preserve ``'dipole'``.
         J3, J4 : float | array
             Coupling as defined for the Hamiltonian above.
 
@@ -209,7 +205,7 @@ class DipolarSpinChain(ModelBuilder):
         S = model_params.get('S', 1)
         conserve = model_params.get('conserve', 'best')
         if conserve == 'best':
-            conserve = 'Sz'
+            conserve = 'dipole'
             self.logger.info('%s: set conserve to %s', self.name, conserve)
         bc_MPS = model_params.get('bc_MPS', 'finite')
         bc = 'periodic' if bc_MPS in ['infinite', 'segment'] else 'open'
