@@ -468,9 +468,12 @@ class VUMPSEngine(IterativeSweeps):
 
         Also create zero-site Hamiltonians left of `self.i0` and right of `self.i0+self.n_optimize`.
         """
-        self.eff_H0_1 = ZeroSiteH(self.env, self.i0)  # This saves more envs than optimal.
-        self.eff_H0_2 = ZeroSiteH(self.env, self.i0 + self.n_optimize)  # This saves more envs than optimal.
-        self.eff_H = self.EffectiveH(self.env, self.i0, self.combine, self.move_right)
+        eff_H_kwargs = {'slices': self.slices} if self.slices > 1 else {}
+        self.eff_H0_1 = ZeroSiteH(self.env, self.i0, **eff_H_kwargs)  # This saves more envs than optimal.
+        self.eff_H0_2 = ZeroSiteH(
+            self.env, self.i0 + self.n_optimize, **eff_H_kwargs
+        )  # This saves more envs than optimal.
+        self.eff_H = self.EffectiveH(self.env, self.i0, self.combine, self.move_right, **eff_H_kwargs)
 
         if hasattr(self.env, 'H') and self.env.H.explicit_plus_hc:
             self.eff_H = SumNpcLinearOperator(self.eff_H, self.eff_H.adjoint())
