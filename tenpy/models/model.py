@@ -317,6 +317,7 @@ class CouplingModel(HamiltonianModel):
         self.couplings: dict[str, lasy.Coupling] = {}
         self.coupling_hc_map: dict[str, str] = {}
         self.coupling_permute: dict[str, CouplingPermuteSpec] = {}
+        self._relative_couplings: dict[tuple, lasy.Coupling] = {}
 
         HamiltonianModel.__init__(self, lattice=lattice)
 
@@ -414,9 +415,44 @@ class CouplingModel(HamiltonianModel):
             raise ValueError(f'Unknown coupling name {coupling_name}') from None
         if len(idcs) != coupling.num_sites:
             raise ValueError(f'Mismatch: got {len(idcs)} idcs for a {coupling.num_sites} coupling')
+        coupling = self.get_coupling(coupling_name, idcs)
         for s, W in zip(sites, coupling.factorization):
             if s.leg != W.get_leg('p'):
                 raise ValueError('Incompatible leg for the given site')
+
+    def get_coupling(self, coupling_name: str, idcs: Sequence[int]) -> lasy.Coupling:
+        """The coupling `coupling_name` acting on the MPS sites `idcs`.
+
+        For a symmetry with non-trivial shift (e.g. ``conserve='dipole'``), the coupling is rebuilt
+        once for each relative geometry of the `idcs` and then shifted with
+        :meth:`~lasyten.Coupling.shifted`, such that it acts on the
+        :meth:`~tenpy.models.lattice.Lattice.mps_sites`.
+        """
+        coupling = self.couplings[coupling_name]
+        if self.lattice.symmetry.trivial_shift:
+            return coupling
+        lat_idcs = self.lattice.mps2lat_idx(np.asarray(idcs))
+        x0 = [int(x) for x in lat_idcs[0, :-1]]
+        rel_idcs = [(tuple(int(x) - x0_ for x, x0_ in zip(idx[:-1], x0)), int(idx[-1])) for idx in lat_idcs]
+        key = (coupling_name, tuple(rel_idcs))
+        relative = self._relative_couplings.get(key)
+        if relative is None:
+            sites = [self.lattice.unit_cell[u].shifted(list(dx)) for dx, u in rel_idcs]
+            try:
+                relative = lasy.Coupling.from_dense_block(
+                    coupling.to_numpy(understood_braiding=True),
+                    sites,
+                    name=coupling_name,
+                    dtype=coupling.factorization[0].dtype,
+                    understood_braiding=True,
+                )
+            except ValueError as e:
+                raise ValueError(
+                    f'Coupling {coupling_name!r} on the MPS sites {[int(i) for i in idcs]} '
+                    f'does not conserve {self.lattice.symmetry!r}'
+                ) from e
+            self._relative_couplings[key] = relative
+        return relative.shifted(x0)
 
     def invalidate_caches(self):
         self._H_MPO = None
