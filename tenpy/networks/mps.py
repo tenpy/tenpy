@@ -5098,6 +5098,9 @@ class MPS(BaseMPSExpectationValue):
         # k = i - new_first = index in final psi_meas = index in Bs/Ss.
         # B[i - new_first] = B[k] where 0 <= k < new_L for new_first <= i <= new_last
         new_L = new_last - new_first + 1
+        unit_cell_width, remainder = divmod(new_L, self.N_sites_per_hor_spacing)
+        if remainder != 0:
+            raise ValueError(f'Number of sites must be an integer multiple of {self.N_sites_per_hor_spacing}.')
 
         sites = [None] * new_L  # indexed by site k
         Bs = [None] * new_L
@@ -5127,26 +5130,30 @@ class MPS(BaseMPSExpectationValue):
             Bs[k] = psi_right.get_B(i, 'B')  # needs to be in "B" form!
             Ss[k + 1] = psi_right.get_SR(i)
 
-        # handle segment_boundaries
-        U_L, V_R = self.segment_boundaries
-        if U_L is not None and new_first < first:
-            k = first - 1 - new_first
-            Bs[k] = lasy.tensors.compose(Bs[k], U_L)
-        if V_R is not None and last < new_last:
-            k = last + 1 - new_first
-            Bs[k] = lasy.tensors.partial_compose(Bs[k], V_R, 'vL')
-
-        # initialize MPS
         bc = 'segment'
         if psi_left.bc == 'finite' and new_first == 0 and psi_right.bc == 'finite' and new_last == psi_right.L - 1:
             bc = 'finite'
 
-        psi_new = MPS(sites, Bs, Ss, bc=bc, form=forms, unit_cell_width=self.unit_cell_width)
+        # handle segment_boundaries
+        U_L, V_R = self.segment_boundaries
+        if U_L is not None and new_first < first:
+            k = first - 1 - new_first
+            Bs[k] = _split_off_vL(lasy.tensors.compose(_hidden_legs_to_codomain(Bs[k]), U_L))
+        elif U_L is not None and bc == 'finite':  # just a phase
+            Bs[0] = lasy.tensors.partial_compose(Bs[0], U_L, 'vL')
+        if V_R is not None and last < new_last:
+            k = last + 1 - new_first
+            Bs[k] = lasy.tensors.partial_compose(Bs[k], V_R, 'vL')
+        elif V_R is not None and bc == 'finite':
+            Bs[-1] = _split_off_vL(lasy.tensors.compose(_hidden_legs_to_codomain(Bs[-1]), V_R))
+
+        # initialize MPS
+        psi_new = MPS(sites, Bs, Ss, bc=bc, form=forms, unit_cell_width=unit_cell_width)
         psi_new.canonical_form_finite(cutoff=cutoff)  # important: call canonical form
         # this propagates the S from the orthogonality center in the segment to the outer parts
 
         # handle segment boundaries, remaining cases
-        if new_first == first or new_last == last:
+        if bc == 'segment' and (new_first == first or new_last == last):
             U_L_new, V_R_new = psi_new.segment_boundaries
             if U_L is not None and new_first == first:
                 U_L_new = lasy.tensors.compose(U_L, U_L_new)
@@ -6071,6 +6078,7 @@ class MPS(BaseMPSExpectationValue):
         assert self.finite
         L = self.L
         assert L > 1  # otherwise implement yourself...
+        self.gauge_total_charge()
         # normalize very left singular values
         S = self.get_SL(0)
         if self.bc == 'segment':

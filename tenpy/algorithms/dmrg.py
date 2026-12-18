@@ -40,7 +40,7 @@ import warnings
 import lasyten as lasy
 import numpy as np
 
-from ..networks.mps import MPS_TOTAL_CHARGE_LABEL
+from ..networks.mps import MPS_TOTAL_CHARGE_LABEL, _hidden_legs_to_codomain, _split_off_vL
 from ..tools import TruncationError, asConfig, memory_usage
 from . import mps_common
 from .mps_common import EffectiveH, IterativeSweeps, OneSiteH, TwoSiteH
@@ -619,8 +619,7 @@ class DMRGEngine(IterativeSweeps):
             j = 0
             A = psi.get_B(j, form='A')
             th = psi.get_B(j, form='Th')
-            th = lasy.planar_permute_legs(th, codomain=['vL'])
-            U, S, V = lasy.svd(th, new_labels=['vL', 'vR'])
+            U, S, V = lasy.svd(_split_off_vL(th), new_labels=['vR', 'vL'])
             S = S / lasy.norm(S)
             psi.set_SL(j, S)
             A_new = lasy.planar_contraction(U.hc, A, ['vL*'], ['vL'], relabel1={'vR*': 'vL'})
@@ -642,12 +641,12 @@ class DMRGEngine(IterativeSweeps):
             j = psi.L - 1
             B = psi.get_B(j, form='B')
             th = psi.get_B(j, form='Th')
-            th = lasy.planar_permute_legs(th, domain=['vR'])
-            U, S, V = lasy.svd(th, new_labels=['vL', 'vR'])
+            # keep the total charge legs on the MPS
+            U, S, V = lasy.svd(_hidden_legs_to_codomain(th), new_labels=['vR', 'vL'])
             S = S / lasy.norm(S)
             psi.set_SR(j, S)
             B_new = lasy.planar_contraction(B, V.hc, ['vR'], ['vR*'], relabel2={'vL*': 'vR'})
-            psi.set_B(j, B_new, form='B')
+            psi.set_B(j, _split_off_vL(B_new), form='B')  # total charge legs back to the domain
 
             old_UL, old_VR = psi.segment_boundaries
             if old_VR is not None:
