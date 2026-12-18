@@ -2496,6 +2496,7 @@ class MPOGraph(MPSGeometry):
         ----------
         i : int
             Site index at which the edge of the graph is to be inserted.
+            For infinite systems, `op` acts on site `i`, also if that is outside of the unit cell.
         keyL : hashable
             The state at bond (i-1, i) to connect from. If it does not exist yet, it is added.
         keyR : hashable
@@ -2519,6 +2520,8 @@ class MPOGraph(MPSGeometry):
 
         if self.finite and not (-self.L <= i < self.L):
             raise ValueError('Index out of range for finite system')
+        if not self.finite:
+            op = self.shift_Tensor_unit_cells(op, -(i // self.L))
         i = i % self.L
         G = self.graph[i]
 
@@ -2570,12 +2573,12 @@ class MPOGraph(MPSGeometry):
         """
         i = i % self.L
         if not self.finite and i == 0 and keyL in self.states[self.L]:
-            w = self.states[self.L][keyL]
+            w = self.states[self.L][keyL].shift_sectors([-self.unit_cell_width])
             if keyL in self.states[i] and self.states[i][keyL] != w:
                 raise ValueError('Incompatible virtual legs across the MPO unit-cell boundary')
             self.states[i][keyL] = w
         if not self.finite and i == self.L - 1 and keyR in self.states[0]:
-            w = self.states[0][keyR]
+            w = self.states[0][keyR].shift_sectors([self.unit_cell_width])
             if keyR in self.states[self.L] and self.states[self.L][keyR] != w:
                 raise ValueError('Incompatible virtual legs across the MPO unit-cell boundary')
             self.states[self.L][keyR] = w
@@ -2913,27 +2916,25 @@ class MPOEnvironment(BaseEnvironment):
         if self.finite and start_env_sites != 0:
             warnings.warn('setting `start_env_sites` to 0 for finite MPS')
             start_env_sites = 0
-        init_LP, init_RP = self._check_compatible_legs(init_LP, init_RP, start_env_sites)
+        init_LP, init_RP = self._check_compatible_legs(init_LP, init_RP)
         if self.ket.bc == 'segment' and (init_LP is None or init_RP is None):
             raise ValueError('Environments with segment b.c. need explicit environments!')
         super().init_first_LP_last_RP(init_LP, init_RP, age_LP, age_RP, start_env_sites)
 
-    def _check_compatible_legs(self, init_LP, init_RP, start_env_sites):
+    def _check_compatible_legs(self, init_LP, init_RP):
         if init_LP is not None:
             try:
-                i = -start_env_sites
-                assert init_LP.get_leg('wR') == self.H.get_W(i).get_leg('wL').dual
+                assert init_LP.get_leg('wR') == self.H.get_W(0).get_leg('wL').dual
             except AssertionError:
                 warnings.warn('dropping `init_LP` with incompatible MPO legs')
                 init_LP = None
         if init_RP is not None:
             try:
-                j = self.L - 1 + start_env_sites
-                assert init_RP.get_leg('wL') == self.H.get_W(j).get_leg('wR').dual
+                assert init_RP.get_leg('wL') == self.H.get_W(self.L - 1).get_leg('wR').dual
             except AssertionError:
                 warnings.warn('dropping `init_RP` with incompatible MPO legs')
                 init_RP = None
-        return super()._check_compatible_legs(init_LP, init_RP, start_env_sites)
+        return super()._check_compatible_legs(init_LP, init_RP)
 
     def test_sanity(self):
         """Sanity check, raises ValueErrors, if something is wrong."""
@@ -3872,7 +3873,7 @@ class MPOTransferMatrix(lasy.tensors.sparse.LinearOperator):
         else:
             for Ac, W, A in zip(self._M_conj, self._W, self._M):
                 vec = MPOEnvironment.LP_contraction.evaluate(dict(LP=vec, Bk=A, W=W, Bb=Ac))
-        # TODO: shift the charges by one unit cell (with unit_cell_width) for shift-symmetries
+        vec = lasy.shift_sectors(vec, [-self.unit_cell_width if self.transpose else self.unit_cell_width])
         vec = lasy.planar_permute_legs(vec, codomain=codomain, domain=domain)
         if project:
             vec = self._project(vec)
@@ -4030,7 +4031,10 @@ class MPOTransferMatrix(lasy.tensors.sparse.LinearOperator):
             else:
                 E0 = lasy.planar_contraction(init_env_data['init_LP'], SL.hc, ['vR*'], ['vL*'])
                 E0 = lasy.planar_contraction(E0, SL, ['vR'], ['vL'])
-            E0 = lasy.planar_contraction(E0, init_env_data['init_RP'], ['vR*', 'wR', 'vR'], ['vL*', 'wL', 'vL'])
+            # LP and RP are on equivalent bonds, but in different unit cells
+            num_sites = L if last is None else last + 1 - first
+            RP = lasy.shift_sectors(init_env_data['init_RP'], [-num_sites * H.unit_cell_width // H.L])
+            E0 = lasy.planar_contraction(E0, RP, ['vR*', 'wR', 'vR'], ['vL*', 'wL', 'vL'])
             E0 = np.real_if_close(E0.to_numpy()).item()
             # E0 = LP * s^2 * RP on site 0
             return init_env_data, Es, E0

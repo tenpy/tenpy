@@ -352,8 +352,6 @@ class MPSGeometry:
         self.sites = list(sites)
         self.symmetry = self.sites[0].symmetry
         self.bc = bc
-        if not self.symmetry.trivial_shift and bc == 'infinite':
-            raise NotImplementedError('TODO: shift-symmetry for infinite boundary conditions')
         if unit_cell_width is None:
             msg = (
                 'unit_cell_width is a new argument for MPS and similar classes. '
@@ -492,20 +490,67 @@ class MPSGeometry:
         # even if i is within the unit cell -> add one *before* parsing the site index
         return self._to_valid_site_index(i_site + int(not is_left), return_num_unit_cells)
 
-    def shift_charges_unit_cells(self, charges, num_unit_cells):
-        if not self.symmetry.trivial_shift and num_unit_cells != 0:
-            raise NotImplementedError('TODO: shift-symmetry')
-        return charges
+    def shift_charges_unit_cells(self, charges: lasy.SectorArray, num_unit_cells: int) -> lasy.SectorArray:
+        """Shift charges by an integer multiple of unit cells.
 
-    def shift_Site_unit_cells(self, site, num_unit_cells):
-        if not self.symmetry.trivial_shift and num_unit_cells != 0:
-            raise NotImplementedError('TODO: shift-symmetry')
-        return site
+        See the notes on :ref:`shift_symmetry`.
 
-    def shift_Tensor_unit_cells(self, arr, num_unit_cells, inplace: bool = False):
-        if not self.symmetry.trivial_shift and num_unit_cells != 0:
-            raise NotImplementedError('TODO: shift-symmetry')
-        return arr  # TODO: reactivate when we have shift symmetry
+        A shift by one unit cell is purely horizontal and shifts by :attr:`unit_cell_width`
+        lattice spacings.
+
+        Parameters
+        ----------
+        charges : :class:`~lasyten.SectorArray`
+            The charges to shift.
+        num_unit_cells : int
+            The number of unit cells.
+
+        Returns
+        -------
+        :class:`~lasyten.SectorArray`
+            The shifted charges.
+
+        """
+        return self.symmetry.shift_sectors(charges, [num_unit_cells * self.unit_cell_width])
+
+    def shift_Site_unit_cells(self, site: lasy.Site, num_unit_cells: int) -> lasy.Site:
+        """Shift a `site` by an integer multiple of unit cells.
+
+        See :meth:`shift_charges_unit_cells`.
+
+        Returns
+        -------
+        :class:`~lasyten.Site`
+            A new site with shifted charges, or the unmodified input `site` if the shift is trivial.
+
+        """
+        if num_unit_cells == 0 or self.symmetry.trivial_shift:
+            return site
+        return site.shifted([num_unit_cells * self.unit_cell_width])
+
+    def shift_Tensor_unit_cells(self, arr: lasy.Tensor, num_unit_cells: int, inplace: bool = False) -> lasy.Tensor:
+        """Shift a tensor by an integer multiple of unit cells.
+
+        See :meth:`shift_charges_unit_cells`.
+
+        Parameters
+        ----------
+        arr : :class:`~lasyten.Tensor`
+            The tensor to shift.
+        num_unit_cells : int
+            The number of unit cells.
+        inplace : bool
+            Ignored, we never modify `arr`.
+
+        Returns
+        -------
+        :class:`~lasyten.Tensor`
+            The shifted tensor, or the unmodified input `arr` if the shift is trivial.
+
+        """
+        if num_unit_cells == 0 or self.symmetry.trivial_shift:
+            return arr
+        return lasy.shift_sectors(arr, [num_unit_cells * self.unit_cell_width])
 
     def get_site(self, i: int) -> lasy.Site:
         """Get the `i`-th site.
@@ -513,9 +558,8 @@ class MPSGeometry:
         This is ``self.sites[i]`` if `i` is in the unit cell and takes care of shifting the
         charges otherwise.
         """
-        # i_in_unit_cell, num_unit_cells = self._to_valid_site_index(i, return_num_unit_cells=True)
-        # return self.shift_Site_unit_cells(self.sites[i_in_unit_cell], num_unit_cells)
-        return self.sites[self._to_valid_site_index(i)]
+        i_in_unit_cell, num_unit_cells = self._to_valid_site_index(i, return_num_unit_cells=True)
+        return self.shift_Site_unit_cells(self.sites[i_in_unit_cell], num_unit_cells)
 
 
 class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
@@ -1207,10 +1251,10 @@ class BaseMPSExpectationValue(MPSGeometry, metaclass=ABCMeta):
                     continue
                 op1_c = self.get_op([op1], sites_i[0], return_four_legged=True)
                 if not isinstance(op1_c, lasy.Coupling):
-                    op1_c = lasy.Coupling([self.sites[s] for s in sites_i], [op1_c])
+                    op1_c = lasy.Coupling([self.get_site(s) for s in sites_i], [op1_c])
                 op2_c = self.get_op([op2], sites_j[0], return_four_legged=True)
                 if not isinstance(op2_c, lasy.Coupling):
-                    op2_c = lasy.Coupling([self.sites[s] for s in sites_j], [op2_c])
+                    op2_c = lasy.Coupling([self.get_site(s) for s in sites_j], [op2_c])
                 op_combined, sites_combined = self._multiply_couplings(op1_c, op2_c, sites_i, sites_j)
                 C[x, y] = self.expectation_value(op=op_combined, sites=0, offsets=sites_combined)[0]
                 if hermitian:
@@ -2603,19 +2647,16 @@ class MPS(BaseMPSExpectationValue):
             assert isinstance(B, lasy.SymmetricTensor)
             if not B.labels.are(*self._B_labels, planar=True):
                 raise ValueError(f'B has wrong labels {B.labels!r}, expected {self._B_labels!r}')
-            i2 = (i + 1) if self.finite else (i + 1) % self.L
-            if isinstance(self._S[i2], lasy.DiagonalTensor):
-                if (
-                    self._S[i].get_leg('vR') != B.get_leg('vL').dual
-                    or self._S[i2].get_leg('vL') != B.get_leg('vR').dual
-                ):
+            S_R = self.get_SR(i)
+            if isinstance(S_R, lasy.DiagonalTensor):
+                if self._S[i].get_leg('vR') != B.get_leg('vL').dual or S_R.get_leg('vL') != B.get_leg('vR').dual:
                     raise ValueError('singular values not contractible with B')
                 if not self.finite or i + 1 < self.L:
                     B2 = self.get_B(i + 1, form=None)
                     if B.get_leg('vR') != B2.get_leg('vL').dual:
                         raise ValueError('consecutive B not contractible')
             else:
-                assert self._S[i2].num_legs == 2  # special case during DMRG with mixer,
+                assert S_R.num_legs == 2  # special case during DMRG with mixer,
                 # important for simulation resume while mixer is on
                 # we should have a well-defined form everywhere
                 B = self.get_B(i, form='Th')
@@ -3012,7 +3053,8 @@ class MPS(BaseMPSExpectationValue):
             Bs.append(B)
         total_charge = None
         if bc == 'infinite':
-            total_charge = sym.fusion_outcomes(virtual_spaces[-1].defining_sectors[0], sym.dual_sector(chargeL))[0]
+            chargeR = virtual_spaces[0].shift_sectors([unit_cell_width or L]).defining_sectors[0]
+            total_charge = sym.fusion_outcomes(virtual_spaces[-1].defining_sectors[0], sym.dual_sector(chargeR))[0]
             virtual_spaces = virtual_spaces[:-1]
         return cls.from_Bflat_virtual_spaces(
             sites,
@@ -3240,8 +3282,10 @@ class MPS(BaseMPSExpectationValue):
                     legs = [virtual_spaces[i], sites[i].leg]
                     if i == L - 1:
                         legs.append(total_charge_leg)
-                    new_space = lasy.TensorProduct(legs, sym)
-                    virtual_spaces[(i + 1) % L] = new_space.as_ElementarySpace()
+                    new_space = lasy.TensorProduct(legs, sym).as_ElementarySpace()
+                    if i == L - 1:
+                        new_space = new_space.shift_sectors([-(unit_cell_width or L)])
+                    virtual_spaces[(i + 1) % L] = new_space
                 if all([np.sum(space.multiplicities) > 3 * chi for space, chi in zip(virtual_spaces, chis)]):
                     break
             else:
@@ -3309,7 +3353,7 @@ class MPS(BaseMPSExpectationValue):
         if bc == 'infinite':
             if len(virtual_spaces) != L:
                 raise ValueError('Length of virtual spaces inconsistent with the number of sites.')
-            virtual_spaces = [*virtual_spaces, virtual_spaces[0]]
+            virtual_spaces = [*virtual_spaces, virtual_spaces[0].shift_sectors([unit_cell_width or L])]
         elif bc != 'infinite' and len(virtual_spaces) != L + 1:
             raise ValueError('Length of virtual spaces inconsistent with the number of sites.')
         if bc == 'infinite' or bc == 'segment':
@@ -3592,13 +3636,15 @@ class MPS(BaseMPSExpectationValue):
             codomain = lasy.TensorProduct([virtual_spaces[i], sites[i].leg], sym)
             labels = ['vL', 'p', 'vR']
             if bc in ['infinite', 'segment'] and i == L - 1:
-                idx = 0 if bc == 'infinite' else L
+                vR = virtual_spaces[-1]
+                if bc == 'infinite':
+                    vR = virtual_spaces[0].shift_sectors([unit_cell_width or L])
                 if total_charge == sym.trivial_sector:
-                    domain = lasy.TensorProduct([virtual_spaces[idx]], sym)
+                    domain = lasy.TensorProduct([vR], sym)
                 else:
                     labels.append(MPS_TOTAL_CHARGE_LABEL)
                     charge_leg = lasy.ElementarySpace.from_defining_sectors(sym, [total_charge])
-                    domain = lasy.TensorProduct([charge_leg, virtual_spaces[idx]], sym)
+                    domain = lasy.TensorProduct([charge_leg, vR], sym)
                     B_shape = [B_shape[p] for p in perm]
                     if len(B_shape) == 3:
                         B = backend.block_backend.reshape(B, (*B_shape, 1))
@@ -4499,7 +4545,7 @@ class MPS(BaseMPSExpectationValue):
             raise ValueError('makes only sense for infinite boundary conditions')
         inds = np.arange(self.L) - shift
         valid_inds = inds % self.L
-        self.sites = [self.sites[i] for i in valid_inds]
+        self.sites = [self.get_site(i) for i in inds]
         self.form = [self.form[i] for i in valid_inds]
         self._B = [self.get_B(i, form=None) for i in inds]
         self._S = [self.get_SL(i) for i in inds]
@@ -4678,6 +4724,9 @@ class MPS(BaseMPSExpectationValue):
                 if extra.symmetry != V.symmetry or extra.is_dual != V.is_dual:
                     raise ValueError(f'extra_legs[{j}] needs the same symmetry and duality as the bond space.')
                 extra_spaces.append(extra)
+        if not self.finite:  # ensure length L + 1
+            X = extra_spaces[0]
+            extra_spaces.append(None if X is None else X.shift_sectors([self.unit_cell_width]))
         # the new bond spaces, as direct sum (old, extra).
         new_spaces = [
             None
@@ -4688,9 +4737,6 @@ class MPS(BaseMPSExpectationValue):
             )
             for j, X in enumerate(extra_spaces)
         ]
-        if not self.finite:
-            extra_spaces.append(extra_spaces[0])  # ensure length L + 1
-            new_spaces.append(new_spaces[0])
         # note: setting `labels` acts in place, so only apply it to new tensors.
         # We only assign to `self._B` and `self._S` at the end, such that `self` is unchanged if we raise.
         new_Bs, new_Ss = [], list(self._S)
@@ -7824,7 +7870,7 @@ class BaseEnvironment(MPSGeometry, metaclass=ABCMeta):
                 bc = 'finite'
         else:
             bc = 'infinite'
-        sites = self.ket.sites * (L // self.ket.L)
+        sites = [self.ket.get_site(i) for i in range(L)]
         super().__init__(sites=sites, bc=bc, unit_cell_width=ket.unit_cell_width * (L // ket.L))
         self._LP_keys = [f'LP_{i:d}' for i in range(L)]
         self._RP_keys = [f'RP_{i:d}' for i in range(L)]
@@ -7864,7 +7910,7 @@ class BaseEnvironment(MPSGeometry, metaclass=ABCMeta):
             If `init_LP` and `init_RP` are not specified, contract each `start_env_sites` for them.
 
         """
-        init_LP, init_RP = self._check_compatible_legs(init_LP, init_RP, start_env_sites)
+        init_LP, init_RP = self._check_compatible_legs(init_LP, init_RP)
         ket_U, ket_V = self.ket.segment_boundaries
         bra_U, bra_V = self.bra.segment_boundaries
         if init_LP is None:
@@ -7897,17 +7943,17 @@ class BaseEnvironment(MPSGeometry, metaclass=ABCMeta):
         assert any(key in self.cache for key in self._RP_keys)
 
     def _check_compatible_legs(
-        self, init_LP: None | lasy.SymmetricTensor, init_RP: None | lasy.SymmetricTensor, start_env_sites: int
+        self, init_LP: None | lasy.SymmetricTensor, init_RP: None | lasy.SymmetricTensor
     ) -> tuple[None | lasy.SymmetricTensor, None | lasy.SymmetricTensor]:
         if init_LP is not None or init_RP is not None:
-            if start_env_sites == 0:
+            if self.finite:
                 vL_ket, vR_ket = self.ket.outer_virtual_legs()
                 vL_bra, vR_bra = self.bra.outer_virtual_legs()
             else:
-                vL_ket = self.ket.get_B(-start_env_sites, 'A').get_leg('vL')
-                vL_bra = self.bra.get_B(-start_env_sites, 'A').get_leg('vL')
-                vR_ket = self.ket.get_B(self.L - 1 + start_env_sites, 'B').get_leg('vR')
-                vR_bra = self.bra.get_B(self.L - 1 + start_env_sites, 'B').get_leg('vR')
+                vL_ket = self.ket.get_B(0, None).get_leg('vL')
+                vL_bra = self.bra.get_B(0, None).get_leg('vL')
+                vR_ket = self.ket.get_B(self.L - 1, None).get_leg('vR')
+                vR_bra = self.bra.get_B(self.L - 1, None).get_leg('vR')
         if init_LP is not None:
             incompatible_legs = []
             if init_LP.get_leg('vR') != vL_ket.dual:
@@ -8727,12 +8773,16 @@ class TransferMatrix(lasy.tensors.sparse.LinearOperator):
             self.charge_leg = None
         elif value is None:
             # all sectors, each with multiplicity 1: the operator is the direct sum over the sectors
+            # sectors which change under the shift by a unit cell only have eigenvalues 0
             sectors = lasy.TensorProduct(self._trivial_legs, symmetry).sector_decomposition
+            sectors = [a for a, b in zip(sectors, symmetry.shift_sectors(sectors, [self.unit_cell_width])) if a == b]
             self.charge_leg = lasy.ElementarySpace.from_defining_sectors(symmetry, sectors)
         elif isinstance(value, lasy.Sector):
             if not symmetry.is_valid_sector(value):
                 raise ValueError(f'invalid charge_sector {value!r}')
             self.charge_leg = lasy.ElementarySpace.from_defining_sectors(symmetry, [value])
+            if self.charge_leg.shift_sectors([self.unit_cell_width]) != self.charge_leg:
+                raise ValueError(f'charge_sector {value!r} changes under a shift by one unit cell')
         else:
             raise ValueError(f'invalid charge_sector {value!r}')
         self._charge_sector = value
@@ -8773,7 +8823,7 @@ class TransferMatrix(lasy.tensors.sparse.LinearOperator):
             diagram = mps_contraction_diagram_operations['LP2c @ TM' if charged else 'LP2 @ TM']
             for N, M in zip(self._bra_N, self._ket_M):
                 vec = diagram.evaluate(dict(LP=vec, ket=M, bra=N))
-        # TODO: shift the charges by one unit cell (with unit_cell_width) for shift-symmetries
+        vec = lasy.shift_sectors(vec, [-self.unit_cell_width if self.transpose else self.unit_cell_width])
         return lasy.planar_permute_legs(vec, codomain=codomain, domain=domain)
 
     def initial_guess(self, diag: float | lasy.DiagonalTensor = 1.0) -> lasy.SymmetricTensor:

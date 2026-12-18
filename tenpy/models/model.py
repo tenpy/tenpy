@@ -462,8 +462,9 @@ class CouplingModel(HamiltonianModel):
         if len(idcs) != coupling.num_sites:
             raise ValueError(f'Mismatch: got {len(idcs)} idcs for a {coupling.num_sites} coupling')
         coupling = self.get_coupling(coupling_name, idcs)
-        for s, W in zip(sites, coupling.factorization):
-            if s.leg != W.get_leg('p'):
+        for i, s, W in zip(idcs, sites, coupling.factorization):
+            dx_0 = i // len(mps_sites) * self.lattice.mps_unit_cell_width
+            if s.leg.shift_sectors([dx_0]) != W.get_leg('p'):
                 raise ValueError('Incompatible leg for the given site')
 
     def get_coupling(self, coupling_name: str, idcs: Sequence[int]) -> lasy.Coupling:
@@ -530,7 +531,9 @@ class CouplingModel(HamiltonianModel):
             sites = self.lattice.mps_sites()
             ot, ct, mct, edt = self.get_nonzero_terms()
             H_bond = ct.to_nn_bond_tensors(sites, self)
-            ot.add_to_nn_bond_tensors(H_bond, sites, finite=self.finite)
+            ot.add_to_nn_bond_tensors(
+                H_bond, sites, finite=self.finite, unit_cell_width=self.lattice.mps_unit_cell_width
+            )
             if not mct.is_empty:
                 raise ValueError('multi_coupling_terms must be empty')
             if not edt.is_empty:
@@ -1440,9 +1443,6 @@ def calc_H_bond_from_MPO(H_MPO: MPO, tol_zero: float = 1e-15) -> list[lasy.Symme
     ValueError : if the Hamiltonian contains longer-range terms.
 
     """
-    if not H_MPO.symmetry.trivial_shift:
-        raise NotImplementedError  # will need to shift tensors around
-
     H_onsite = []
     B_list = []
     C_list = []
@@ -1465,9 +1465,12 @@ def calc_H_bond_from_MPO(H_MPO: MPO, tol_zero: float = 1e-15) -> list[lasy.Symme
             H_bond.append(None)
             continue
         i = (j - 1) % H_MPO.L
+        C_i, H_onsite_i, Id_i = C_list[i], H_onsite[i], Id_list[i]
+        if j == 0:
+            C_i, H_onsite_i, Id_i = [H_MPO.shift_Tensor_unit_cells(T, -1) for T in (C_i, H_onsite_i, Id_i)]
         # two-body coupling is C_i @ B_j
         h = lasy.planar_contraction(
-            lasy.squeeze_legs(C_list[i], 'wL'),
+            lasy.squeeze_legs(C_i, 'wL'),
             lasy.squeeze_legs(B_list[j], 'wR'),
             'wR',
             'wL',
@@ -1480,10 +1483,10 @@ def calc_H_bond_from_MPO(H_MPO: MPO, tol_zero: float = 1e-15) -> list[lasy.Symme
         strength_i = 1 if H_MPO.finite and i == 0 else 0.5
         strength_j = 1 if H_MPO.finite and j == H_MPO.L - 1 else 0.5
         h += strength_i * lasy.outer(
-            H_onsite[i], Id_list[j], relabel1={'p': 'p0', 'p*': 'p0*'}, relabel2={'p': 'p1', 'p*': 'p1*'}
+            H_onsite_i, Id_list[j], relabel1={'p': 'p0', 'p*': 'p0*'}, relabel2={'p': 'p1', 'p*': 'p1*'}
         )
         h += strength_j * lasy.outer(
-            Id_list[i], H_onsite[j], relabel1={'p': 'p0', 'p*': 'p0*'}, relabel2={'p': 'p1', 'p*': 'p1*'}
+            Id_i, H_onsite[j], relabel1={'p': 'p0', 'p*': 'p0*'}, relabel2={'p': 'p1', 'p*': 'p1*'}
         )
         H_bond.append(h)
 
