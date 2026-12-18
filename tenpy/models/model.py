@@ -10,6 +10,7 @@ TODO elaborate on the system of couplings
 """
 # Copyright (C) TeNPy Developers, Apache license
 
+import copy
 import inspect
 import itertools
 import logging
@@ -71,6 +72,32 @@ class EvolutionModel(metaclass=ABCMeta):
 
     def test_sanity(self):
         self.lattice.test_sanity()
+
+    def copy(self):
+        """Shallow copy of `self`."""
+        cp = copy.copy(self)
+        if hasattr(self, '_rng'):
+            cp._rng = copy.deepcopy(self._rng)
+        return cp
+
+    def extract_segment(self, first=0, last=None, enlarge=None):
+        """Return a (shallow) copy with extracted segment of MPS.
+
+        Parameters
+        ----------
+        first, last, enlarge : int
+            See :meth:`~tenpy.models.lattice.Lattice.extract_segment`.
+
+        Returns
+        -------
+        cp : :class:`EvolutionModel`
+            A shallow copy of `self` with the lattice (and Hamiltonian) extracted for the segment.
+
+        """
+        cp = self.copy()
+        cp.lattice = self.lattice.extract_segment(first, last, enlarge)
+        cp.bc_MPS = cp.lattice.bc_MPS
+        return cp
 
     def get_extra_default_measurements(self):
         """Extra default measurements for simulations involving this model.
@@ -205,6 +232,25 @@ class HamiltonianModel(EvolutionModel, metaclass=ABCMeta):
     def get_U_MPO(self, t, dt):
         # TODO read approximation from params?
         return self.get_H_MPO().make_U(dt, approximation='II')
+
+    def extract_segment(self, *args, **kwargs):
+        cp = super().extract_segment(*args, **kwargs)
+        first, last = cp.lattice.segment_first_last
+        H_MPO = self.get_H_MPO()
+        cp._H_MPO = H_MPO.extract_segment(first, last)
+        cp._H_bond = None
+        try:
+            H_bond = self.get_H_bond()
+        except ValueError, NotImplementedError:
+            return cp  # not nearest-neighbor, so `cp.get_H_bond()` raises as well
+        cp._H_bond = []
+        for i in range(first, last + 1):
+            num_unit_cells, i0 = divmod(i, len(H_bond))
+            h = H_bond[i0]
+            if h is not None:
+                h = H_MPO.shift_Tensor_unit_cells(h, num_unit_cells)
+            cp._H_bond.append(h)
+        return cp
 
 
 class HamiltonianMPOModel(HamiltonianModel):
@@ -1186,6 +1232,11 @@ class ModelBuilder(CouplingModel):
             msg = 'Adding terms to a ModelBuilder after initialization. This invalidates caches!'
             warnings.warn(msg, UserWarning, 2)
         super().invalidate_caches()
+
+    def extract_segment(self, *args, **kwargs):
+        cp = super().extract_segment(*args, **kwargs)
+        cp.H_MPO = cp.get_H_MPO()
+        return cp
 
     def init_backend(self, model_params: Config) -> lasy.TensorBackend:
         symmetry_backend = model_params.get('symmetry_backend', None)

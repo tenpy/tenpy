@@ -251,6 +251,8 @@ class Lattice:
             for d in range(self.dim):
                 if self.bc[d] != bc_choices['periodic']:
                     continue
+                if d == 0 and self.bc_MPS != 'finite':
+                    continue  # the charges are shifted between MPS unit cells
                 L_pbc = self.Ls[d] if d == factor.dipole_dim else 0
                 if factor.dipole_dim == 0 and d > 0 and self.bc_shift is not None:
                     L_pbc += self.bc_shift[d - 1]  # going around direction d moves along x
