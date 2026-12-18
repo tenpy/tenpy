@@ -5156,7 +5156,7 @@ class MPS(BaseMPSExpectationValue):
         # get A and left S from psi_left
         for i in range(new_first, first):
             k = i - new_first
-            sites[k] = psi_left.sites[i % psi_left.L]
+            sites[k] = psi_left.get_site(i)
             Bs[k] = psi_left.get_B(i, 'A')
             forms[k] = 'A'
             # needs to be "A" form to ensure we use the S value when going from psi_left to seg
@@ -5172,7 +5172,7 @@ class MPS(BaseMPSExpectationValue):
         # get all B and right S from psi_right
         for i in range(last + 1, new_last + 1):
             k = i - new_first
-            sites[k] = psi_right.sites[i % psi_right.L]
+            sites[k] = psi_right.get_site(i)
             Bs[k] = psi_right.get_B(i, 'B')  # needs to be in "B" form!
             Ss[k + 1] = psi_right.get_SR(i)
 
@@ -6763,11 +6763,15 @@ class MPS(BaseMPSExpectationValue):
         U, V = psi_self.segment_boundaries
         if U is not None:
             theta_self = lasy.tensors.partial_compose(theta_self, U, 'vL')
-            last_B_self = lasy.planar_contraction(last_B_self, V, ['vR'], ['vL'])
+            domain = last_B_self.domain_labels
+            last_B_self = lasy.tensors.compose(_hidden_legs_to_codomain(last_B_self), V)
+            last_B_self = lasy.planar_permute_legs(last_B_self, codomain=['vL', 'p'], domain=domain)
         U, V = other.segment_boundaries
         if U is not None:
             theta_other = lasy.tensors.partial_compose(theta_other, U, 'vL')
-            last_B_other = lasy.planar_contraction(last_B_other, V, ['vR'], ['vL'])
+            domain = last_B_other.domain_labels
+            last_B_other = lasy.tensors.compose(_hidden_legs_to_codomain(last_B_other), V)
+            last_B_other = lasy.planar_permute_legs(last_B_other, codomain=['vL', 'p'], domain=domain)
         Bs = [lasy.tensor_from_grid([[alpha * theta_self, beta * theta_other]], ['vL', 'vR'])]
         for i in range(1, L - 1):
             B_self = psi_self.get_B(i)

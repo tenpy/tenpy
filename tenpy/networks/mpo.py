@@ -903,8 +903,7 @@ class MPO(MPSGeometry):
         if remainder != 0:
             msg = f'Number of sites must be an integer multiple of unit_cell_width={unit_cell_width}.'
             raise ValueError(msg)
-        L = self.L
-        sites = [self.sites[i % L] for i in range(first, last + 1)]
+        sites = [self.get_site(i) for i in range(first, last + 1)]
         W = [self.get_W(i) for i in range(first, last + 1)]
         cp = self.__class__(sites, W, 'segment', self.max_range, self.explicit_plus_hc, unit_cell_width)  # no graph
         cp.grouped = self.grouped

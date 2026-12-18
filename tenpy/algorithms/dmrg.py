@@ -619,7 +619,8 @@ class DMRGEngine(IterativeSweeps):
             j = 0
             A = psi.get_B(j, form='A')
             th = psi.get_B(j, form='Th')
-            U, S, V = lasy.svd(_split_off_vL(th), new_labels=['vR', 'vL'])
+            # truncated_svd to drop singular values that are exactly 0
+            U, S, V, _, _ = lasy.truncated_svd(_split_off_vL(th), new_labels=['vR', 'vL'])
             S = S / lasy.norm(S)
             psi.set_SL(j, S)
             A_new = lasy.planar_contraction(U.hc, A, ['vL*'], ['vL'], relabel1={'vR*': 'vL'})
@@ -642,7 +643,7 @@ class DMRGEngine(IterativeSweeps):
             B = psi.get_B(j, form='B')
             th = psi.get_B(j, form='Th')
             # keep the total charge legs on the MPS
-            U, S, V = lasy.svd(_hidden_legs_to_codomain(th), new_labels=['vR', 'vL'])
+            U, S, V, _, _ = lasy.truncated_svd(_hidden_legs_to_codomain(th), new_labels=['vR', 'vL'])
             S = S / lasy.norm(S)
             psi.set_SR(j, S)
             B_new = lasy.planar_contraction(B, V.hc, ['vR'], ['vR*'], relabel2={'vL*': 'vR'})
