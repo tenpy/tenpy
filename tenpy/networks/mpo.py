@@ -1064,11 +1064,11 @@ class MPO(MPSGeometry):
 
         """
         if self.finite:
-            return self.expectation_value_finite(psi, **init_env_data)
-        elif self.max_range is None or self.max_range > 10 * self.L:
-            return self.expectation_value_TM(psi, tol=tol, **init_env_data)
+            return self.expectation_value_finite(psi, init_env_data=init_env_data)
+        elif init_env_data or self.max_range is None or self.max_range > 10 * self.L:
+            return self.expectation_value_TM(psi, tol=tol, init_env_data=init_env_data)
         else:
-            return self.expectation_value_power(psi, tol=tol, max_range=max_range, **init_env_data)
+            return self.expectation_value_power(psi, tol=tol, max_range=max_range)
 
     def expectation_value_finite(self, psi: MPS, init_env_data={}) -> float | complex:
         """Calculate ``<psi|self|psi>/<psi|psi>`` for finite MPS.
@@ -1089,7 +1089,7 @@ class MPO(MPSGeometry):
         """
         if psi.bc == 'segment':
             if len(init_env_data) == 0:
-                init_env_data['start_env_sites'] = 0
+                init_env_data = {'start_env_sites': 0}
                 warnings.warn(
                     'MPO.expectation_value(psi) with segment psi needs environments! '
                     'Can only estimate value completely ignoring contributions '
@@ -2929,7 +2929,7 @@ class MPOEnvironment(BaseEnvironment):
         if init_RP is not None:
             try:
                 j = self.L - 1 + start_env_sites
-                assert init_LP.get_leg('wL') == self.H.get_W(j).get_leg('wR').dual
+                assert init_RP.get_leg('wL') == self.H.get_W(j).get_leg('wR').dual
             except AssertionError:
                 warnings.warn('dropping `init_RP` with incompatible MPO legs')
                 init_RP = None

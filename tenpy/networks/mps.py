@@ -4993,7 +4993,7 @@ class MPS(BaseMPSExpectationValue):
                 if U_L is None:
                     U_L = lasy.Identity(
                         B[0].get_leg('vL'), backend=cp.backend, dtype=cp.dtype, device=cp.device, labels=['vL', 'vR']
-                    )
+                    ).as_SymmetricTensor()
                 if V_R is None:
                     V_R = lasy.Identity(
                         B[-1].get_leg('vR').dual,
@@ -5001,7 +5001,7 @@ class MPS(BaseMPSExpectationValue):
                         dtype=cp.dtype,
                         device=cp.device,
                         labels=['vL', 'vR'],
-                    )
+                    ).as_SymmetricTensor()
                 cp.segment_boundaries = (U_L, V_R)
         return cp
 
@@ -7904,7 +7904,7 @@ class BaseEnvironment(MPSGeometry, metaclass=ABCMeta):
             incompatible_legs = []
             if init_LP.get_leg('vR') != vL_ket.dual:
                 incompatible_legs.append('vR')
-            if init_LP.get_leg('vR*') != vL_bra.dual:
+            if init_LP.get_leg('vR*') != vL_bra:
                 incompatible_legs.append('vR*')
             if incompatible_legs:
                 msg = f'dropping `init_LP` with incompatible virtual legs: {", ".join(incompatible_legs)}'
@@ -7914,7 +7914,7 @@ class BaseEnvironment(MPSGeometry, metaclass=ABCMeta):
             incompatible_legs = []
             if init_RP.get_leg('vL') != vR_ket.dual:
                 incompatible_legs.append('vL')
-            if init_RP.get_leg('vL*') != vR_bra.dual:
+            if init_RP.get_leg('vL*') != vR_bra:
                 incompatible_legs.append('vL*')
             if incompatible_legs:
                 msg = f'dropping `init_RP` with incompatible virtual legs: {", ".join(incompatible_legs)}'
@@ -7954,7 +7954,7 @@ class BaseEnvironment(MPSGeometry, metaclass=ABCMeta):
                     init_LP = U_bra.hc
                     init_LP.labels.update({'vL*': 'vR'})
                 else:
-                    init_LP = U_ket
+                    init_LP = U_ket.copy(deep=False)
                     init_LP.labels.update({'vL': 'vR*'})
                 return init_LP
         leg_ket = self.ket.get_B(i - start_env_sites, None).get_leg('vL')
