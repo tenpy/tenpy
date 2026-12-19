@@ -156,7 +156,7 @@ import logging
 import random
 import warnings
 from abc import ABCMeta, abstractmethod
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from typing import Literal
 
 import lasyten as lasy
@@ -3699,6 +3699,163 @@ class MPS(BaseMPSExpectationValue):
         return res
 
     @classmethod
+    def from_block_func(
+        cls,
+        sites: list[lasy.Site],
+        bonds: list[dict],
+        block_func: Callable[[int, Hashable], Iterable[tuple[int | str, Hashable, np.ndarray]]],
+        bc: Literal['finite', 'segment', 'infinite'] = 'finite',
+        dtype: lasy.Dtype = lasy.Dtype.complex128,
+        norm: float = 1.0,
+        unit_cell_width: int = None,
+        device: str = None,
+        understood_shift_symmetry: bool = False,
+    ) -> MPS:
+        """Construct a matrix product state block by block from a function, e.g. for exact ground states.
+
+        Each block belongs to a pair of *labels* on the virtual legs, which stand for one or more states
+        with the same charge. The labels can distinguish more than the conserved charges do, such that
+        `block_func` does not depend on which charges are conserved.
+
+        Note: Only applicable to Abelian symmetries.
+
+        Parameters
+        ----------
+        sites : list of :class:`~lasyten.models.degrees_of_freedom.Site`
+            The sites defining the local Hilbert space.
+        bonds : list of dict
+            The virtual legs. For each bond ``{label: (sector, dim)}`` with the charge sector and the number of
+            states of each (hashable) label. Length ``L`` for infinite `bc`, otherwise ``L + 1``.
+        block_func : callable
+            ``block_func(i, left)`` yields ``(p, right, block)`` for the non-zero blocks of the tensor on site `i`
+            with the label `left` on the left virtual leg. Here, `p` is the index or label of a local basis state,
+            `right` the label on the right virtual leg and `block` a 2D array of shape ``(dim_left, dim_right)``.
+            Blocks with the same labels are added. Blocks with a `right` that is not in `bonds` are dropped,
+            such that `bonds` defines the truncation.
+        bc : {'infinite', 'finite', 'segment'}
+            MPS boundary conditions. See docstring of :class:`MPS`.
+        dtype : :class:`~lasyten.Dtype`
+            The data type of the tensors.
+        norm : float
+            Norm of the resulting MPS.
+        unit_cell_width : int, optional
+            See :attr:`~tenpy.models.lattice.Lattice.mps_unit_cell_width`.
+        device : str, optional
+            Device of the resulting MPS.
+
+        Returns
+        -------
+        mps : :class:`MPS`
+            An MPS with the given blocks. It is **not** in canonical form, and each tensor is rescaled.
+
+        Examples
+        --------
+        The AKLT state, where the labels are :math:`2 S^z` of the spin-1/2 on each bond:
+
+        .. testsetup :: from_block_func
+
+            import lasyten
+            import tenpy
+
+        .. doctest :: from_block_func
+
+            >>> def aklt(i, left):
+            ...     yield '0.0', left, [[-left]]
+            ...     yield 'up' if left == -1 else 'down', -left, [[-left * 2**0.5]]
+            >>> sites = [lasyten.sites.SpinSite(S=1, conserve='Sz')] * 2
+            >>> bonds = [{-1: ([-1], 1), 1: ([1], 1)}] * 2
+            >>> psi = tenpy.networks.mps.MPS.from_block_func(sites, bonds, aklt, bc='infinite', unit_cell_width=2)
+            >>> psi.canonical_form()
+            >>> print(psi.entanglement_entropy().round(6))
+            [0.693147 0.693147]
+
+        """
+        sites = list(sites)
+        sym = sites[0].symmetry
+        if not sym.is_abelian:
+            raise NotImplementedError('from_block_func is only implemented for Abelian symmetries.')
+        backend = lasy.backends.get_same_backend(*sites)
+        L = len(sites)
+        if len(bonds) != (L if bc == 'infinite' else L + 1):
+            raise ValueError('Length of bonds inconsistent with the number of sites.')
+        if device is None:
+            device = sites[0].default_device
+        legs = []
+        for bond in bonds:
+            sectors = [sector for sector, dim in bond.values() for _ in range(dim)]
+            legs.append(lasy.ElementarySpace.from_basis(sym, sectors))
+        if bc == 'infinite':
+            bonds = [*bonds, bonds[0]]
+            legs.append(legs[0].shift_sectors([unit_cell_width or L]))
+
+        def sectors_and_slices(leg, dims):
+            # for consecutive basis states of `leg`: the sector and the slice within that sector, and the sector sizes
+            sectors = [tuple(sector) for sector in np.asarray(leg.sectors_of_basis).tolist()]
+            sizes = dict.fromkeys(sectors, 0)
+            res = []
+            start = 0
+            for dim in dims:
+                sector = sectors[start]
+                res.append((sector, slice(sizes[sector], sizes[sector] + dim)))
+                sizes[sector] += dim
+                start += dim
+            return res, sizes
+
+        Bs = []
+        right, size_R = sectors_and_slices(legs[0], [dim for _, dim in bonds[0].values()])
+        for i, site in enumerate(sites):
+            left, size_L = right, size_R
+            right, size_R = sectors_and_slices(legs[i + 1], [dim for _, dim in bonds[i + 1].values()])
+            phys, size_p = sectors_and_slices(site.leg, [1] * site.dim)
+            index_R = dict(zip(bonds[i + 1], right))
+            # collect one block for each combination of charge sectors
+            blocks = {}
+            for label_L, (sector_L, slice_L) in zip(bonds[i], left):
+                for p, label_R, block in block_func(i, label_L):
+                    if label_R not in index_R:
+                        continue
+                    sector_p, slice_p = phys[site.state_index(p)]
+                    sector_R, slice_R = index_R[label_R]
+                    key = (sector_L, sector_p, sector_R)
+                    if key not in blocks:
+                        if tuple(sym.fusion_outcomes(sector_L, sector_p)[0]) != sector_R:
+                            raise ValueError(
+                                f'Block {label_L!r}, {p!r} -> {label_R!r} on site {i} violates the symmetry.'
+                            )
+                        shape = (size_L[sector_L], size_p[sector_p], size_R[sector_R])
+                        blocks[key] = np.zeros(shape, dtype.to_numpy_dtype())
+                    target = blocks[key][slice_L, slice_p.start, slice_R]
+                    if np.shape(block) != target.shape:
+                        raise ValueError(
+                            f'Block {label_L!r}, {p!r} -> {label_R!r} on site {i} has shape {np.shape(block)} '
+                            f'instead of {target.shape}.'
+                        )
+                    target += block
+            scale = max((np.max(np.abs(block)) for block in blocks.values()), default=0)
+            if scale == 0:
+                raise ValueError(f'All blocks on site {i} vanish.')
+            trees = {}
+            for (sector_L, sector_p, sector_R), block in blocks.items():
+                X = lasy.FusionTree.from_abelian_symmetry(sym, [sector_L, sector_p], [False, site.leg.is_dual])
+                Y = lasy.FusionTree.from_abelian_symmetry(sym, [sector_R], [False])
+                trees[X, Y] = backend.block_backend.block_from_ndarray(block / scale, dtype=dtype, device=device)
+            B = lasy.SymmetricTensor.from_tree_pairs(
+                trees, [legs[i], site.leg], [legs[i + 1]], backend, labels=['vL', 'p', 'vR'], dtype=dtype, device=device
+            )
+            Bs.append(B)
+        SVs = [lasy.DiagonalTensor.from_eye(leg, backend, ['vL', 'vR'], dtype.to_real, device) for leg in legs]
+        return cls(
+            sites,
+            Bs,
+            SVs,
+            bc,
+            form=None,
+            norm=norm,
+            unit_cell_width=unit_cell_width,
+            understood_shift_symmetry=understood_shift_symmetry,
+        )
+
+    @classmethod
     def from_full(
         cls,
         sites: list[lasy.Site],
@@ -6333,7 +6490,7 @@ class MPS(BaseMPSExpectationValue):
             Gl, Yl, Yr = self._canonical_form_correct_left(j1, Gl, Wr_list[j1 % L])
         # done
 
-    def canonical_form_infinite2(self, renormalize=True, tol=1.0e-15, arnoldi_params=None, cutoff=1.0e-15):
+    def canonical_form_infinite2(self, renormalize=True, tol=1.0e-14, arnoldi_params=None, cutoff=1.0e-15):
         """Convert infinite MPS to canonical form; in place.
 
         Implementation following Algorithm 1,2 in :cite:`vanderstraeten2019`.
@@ -6347,136 +6504,109 @@ class MPS(BaseMPSExpectationValue):
         tol : float
             Precision down to which the state should be in canonical form.
         arnoldi_params : dict
-            Parameters for :class:`~lasyten.tensors.krylov_based.Arnoldi`.
+            Keyword arguments for :meth:`TransferMatrix.eigenvectors`, which is only used if the
+            QR iteration converges slowly.
         cutoff :
             Truncation cutoff for small singular values.
 
         """
-        # TODO
         assert not self.finite
         assert cutoff <= tol
-        if arnoldi_params is None:
-            arnoldi_params = asConfig({}, 'arnoldi_params')
+        if any(isinstance(B, lasy.HiddenLegTensor) for B in self._B):
+            raise NotImplementedError('canonical_form_infinite2 does not support a non-trivial total charge yet.')
         if any([(f is None) for f in self.form]):
             # ignore any 'S' and canonical form, just state that we are in 'B' form
             self.form = self._parse_form('B')
-            self._S[0] = np.ones(self.chi[0], dtype=np.float64)  # later used for C_guess
         else:
             # was in canonical form before; bring back into canonical form
             # -> make sure we don't use multiple S on one bond in our definition of the MPS
             self.convert_form('B')
-        # self._B holds original B
-        R_guess = npc.diag(1.0, self._B[0].get_leg('vL'), labels=['vL', 'vR'])
-        new_Bs, _, norm = self._canonical_form_right_orthogonalize(R_guess, tol, arnoldi_params)
+        # With the original B, we have L0 B[0] ... B[-1] = norm * As[0] ... As[-1] L, and similar for R from the right.
+        R, _, _, _ = self._canonical_form_orthogonalize(False, tol, arnoldi_params)
+        L0, L, As, norm = self._canonical_form_orthogonalize(True, tol, arnoldi_params)
         if not renormalize:
             self.norm *= norm
-        # now we have old_Bs R = R new_Bs with right-orthonormal new_Bs
-        self._B = new_Bs
-        C_guess = npc.diag(self.get_SL(0), self._B[0].get_leg('vL'), labels=['vL', 'vR'])
-        # TODO: we sometimes got a legcharge error when using R_guess instead off C_guess,
-        # so the oder of the indices might have changed (from sorting legs?)
-        # reflect this in permutation of singular values
-        new_As, C, _ = self._canonical_form_left_orthogonalize(C_guess, tol, arnoldi_params)
-        # now we have C new_Bs = new_As C with left and right-orthonormal A/B
-        # but not yet diagonal S
-        C.itranspose(['vL', 'vR'])
-        U, S, V = npc.svd(C, cutoff=cutoff, inner_labels=['vR', 'vL'])
-        # now S V new_Bs V^d = U^d C new_Bs V^d = U^d new_As C V^d = U^d new_As U S
-        # so V new_Bs V^d is right-canonical with diagonal S on bond (-1, 0)
-        # and U^d new_As U is left-canonical with diagonal S on bond (-1, 0)
-        # we could update self._Bs here, but we overwrite them in the following loop
-        new_As[0] = npc.tensordot(U.conj().ireplace_label('vR*', 'vL'), new_As[0], axes=['vL*', 'vL'])
-        #  new_As[-1] = npc.tensordot(new_As[-1], U, axes=['vR', 'vL']) # is done in loop below
+        C = lasy.compose(L, R)
+        C_norm = lasy.norm(C)
+        U, S, V, _, _ = lasy.truncated_svd(C / C_norm, new_labels=['vR', 'vL'], svd_min=cutoff)
         # get S with a bunch of SVDs
-        for i in reversed(range(len(new_As))):
-            th = npc.tensordot(new_As[i], U.scale_axis(S, 'vR'), axes=['vR', 'vL'])
-            th = th.combine_legs(self._p_label + ['vR'], new_axes=1)
-            U, S, V = npc.svd(th, cutoff=cutoff, inner_labels=['vR', 'vL'])
-            self._B[i] = V.split_legs()
-            self.set_SL(i, S)
-        # note: we included SVD on i=0; else the virtual leg (-1, 0) might not even be sorted
-        U = self.shift_Tensor_unit_cells(U, 1)
-        self._B[-1] = npc.tensordot(self._B[-1], U, axes=['vR', 'vL'])
-
-    def _canonical_form_left_orthogonalize(self, L, tol, arnoldi_params):
-        # TODO
-        max_iters = 10_000
-        for _ in range(max_iters):
-            L /= npc.norm(L)
-            L_old = L
-            new_As, L = self._canonical_form_qr_L2R(L)
-            norm = npc.norm(L)
-            L /= norm
-            L.itranspose(L_old.get_leg_labels())
-            err = npc.norm(L - L_old)
-            if err <= tol:
-                return new_As, L, norm
-            # get better guess for L with Arnoldi
-            arnoldi_params['E_tol'] = err / 10.0
-            TM = TransferMatrix.from_Ns_Ms(new_As, self._B, transpose=True, unit_cell_width=self.unit_cell_width)
-            L.ireplace_label('vL', 'vR*')
-            E, Ls, N = Arnoldi(TM, L, arnoldi_params).run()
-            L = Ls[0]
-            L.ireplace_label('vR*', 'vL')
-            # again QR to get positive diagonal part of L, in same way as in _canonical_form_qr_L2R
-            _, L = npc.qr(L.itranspose(['vL', 'vR']), inner_labels=['vR', 'vL'], pos_diag_R=True, inner_qconj=+1)
-        msg = (
-            f'canonical_form did not converge up to tol={tol}. '
-            f'Final error after {max_iters} iterations: {err}. '
-            f'Consider increasing the tolerance, but proceed with care.'
-        )
-        raise RuntimeError(msg)
-
-    def _canonical_form_right_orthogonalize(self, R, tol, arnoldi_params):
-        # TODO
-        max_iters = 10_000
-        for _ in range(max_iters):
-            R /= npc.norm(R)
-            R_old = R
-            new_Bs, R = self._canonical_form_qr_R2L(R)
-            norm = npc.norm(R)
-            R /= norm
-            R.itranspose(R_old.get_leg_labels())
-            err = npc.norm(R - R_old)
-            if err <= tol:
-                return new_Bs, R, norm
-            #  _, R = self._canonical_form_arnoldi(new_Bs, R, err/10.)
-            TM = TransferMatrix.from_Ns_Ms(new_Bs, self._B, transpose=False, unit_cell_width=self.unit_cell_width)
-            R.ireplace_label('vR', 'vL*')
-            arnoldi_params['E_tol'] = err / 10.0
-            E, Rs, N = Arnoldi(TM, R, arnoldi_params).run()
-            R = Rs[0]
-            R.ireplace_label('vL*', 'vR')
-            # again QR to get positive diagonal part of R, in same way as in _canonical_form_qr_R2L
-            _, R = npc.qr(R.itranspose(['vR', 'vL']), inner_labels=['vL', 'vR'], pos_diag_R=True, inner_qconj=-1)
-        msg = (
-            f'canonical_form did not converge up to tol={tol}. '
-            f'Final error after {max_iters} iterations: {err}. '
-            f'Consider increasing the tolerance, but proceed with care.'
-        )
-        raise RuntimeError(msg)
-
-    def _canonical_form_qr_L2R(self, L):
-        """QR-decompose ``L B[0] B[1] ... B[-1] -> Qs[0]... Qs[-1] L`` for Bs in ``self._B``."""
-        # TODO
-        Qs = [None] * self.L
-        for i in range(self.L):
-            LB = npc.tensordot(L, self._B[i], axes=['vR', 'vL'])
-            LB = LB.combine_legs(['vL'] + self._p_label, new_axes=0, qconj=+1)
-            Q, L = npc.qr(LB, inner_labels=['vR', 'vL'], pos_diag_R=True, qtotal_Q=LB.qtotal, inner_qconj=+1)
-            Qs[i] = Q.split_legs()
-        return Qs, L
-
-    def _canonical_form_qr_R2L(self, R):
-        """QR-decompose ``B[0] B[1] ... B[-1] R -> R Qs[0]... Qs[-1]`` for Bs in ``self._B``."""
-        # TODO
-        Qs = [None] * self.L
+        US = self.shift_Tensor_unit_cells(lasy.scale_axis(U, S, 'vR'), 1)
         for i in reversed(range(self.L)):
-            BR = npc.tensordot(self._B[i], R, axes=['vR', 'vL'])
-            BR = BR.combine_legs(self._p_label + ['vR'], new_axes=0, qconj=-1)
-            Q, R = npc.qr(BR, inner_labels=['vL', 'vR'], pos_diag_R=True, qtotal_Q=BR.qtotal, inner_qconj=-1)
-            Qs[i] = Q.split_legs()
-        return Qs, R
+            th = lasy.planar_permute_legs(lasy.compose(As[i], US), codomain=['vL'])
+            U, S, B, _, _ = lasy.truncated_svd(th, new_labels=['vR', 'vL'], svd_min=cutoff)
+            S = S / lasy.norm(S)
+            self.set_SL(i, S)
+            self._B[i] = lasy.planar_permute_legs(B, codomain=['vL'] + self._p_label)
+            US = lasy.scale_axis(U, S, 'vR')
+        # The Schmidt states on the bond (-1, 0) found in the first and last SVD differ by a unitary X
+        X = lasy.compose(lasy.compose(U.hc, lasy.compose(L0, R) / C_norm), V.hc)
+        X.labels = ['vL', 'vR']
+        X, _, Y = lasy.svd(X, new_labels=['vR', 'vL'])
+        X = lasy.compose(X, Y).hc
+        X.labels = ['vL', 'vR']
+        self._B[-1] = lasy.compose(self._B[-1], self.shift_Tensor_unit_cells(X, 1))
+
+    def _canonical_form_orthogonalize(self, left, tol, arnoldi_params, max_iters=10_000, N_sweeps=20):
+        """Find the gauge which makes the tensors in ``self._B`` left or right orthonormal.
+
+        Returns
+        -------
+        X0, X : :class:`~lasyten.SymmetricTensor`
+            The (normalized) gauge on the bond (-1, 0) before and after the last sweep, with legs ``'vL', 'vR'``.
+            Equal up to a unitary.
+        Qs : list of :class:`~lasyten.SymmetricTensor`
+            The left or right orthonormal tensors obtained in the last sweep.
+        norm : float
+            Change of the norm in one sweep.
+
+        """
+        X = lasy.SymmetricTensor.from_eye(
+            [self._B[0].get_leg('vL')], self.backend, labels=['vL', 'vR'], dtype=self.dtype, device=self.device
+        )
+        X = X / lasy.norm(X)
+        Qs = [None] * self.L
+        for n in range(1, max_iters + 1):
+            X0 = X
+            if left:
+                for i in range(self.L):
+                    Qs[i], X = lasy.qr(lasy.tensors.partial_compose(self._B[i], X, 'vL'), new_labels=['vR', 'vL'])
+                X = self.shift_Tensor_unit_cells(X, -1)
+            else:
+                X = self.shift_Tensor_unit_cells(X, 1)
+                for i in reversed(range(self.L)):
+                    X, Q = lasy.lq(
+                        lasy.planar_permute_legs(lasy.compose(self._B[i], X), codomain=['vL']), new_labels=['vR', 'vL']
+                    )
+                    Qs[i] = lasy.planar_permute_legs(Q, codomain=['vL'] + self._p_label)
+            norm = lasy.norm(X).to_numpy()
+            X = X / norm
+            # compare the gram matrices, because the QR determines X only up to a unitary
+            if left:
+                err = lasy.norm(lasy.compose(X.hc, X) - lasy.compose(X0.hc, X0)).to_numpy()
+            else:
+                err = lasy.norm(lasy.compose(X, X.hc) - lasy.compose(X0, X0.hc)).to_numpy()
+            if err <= tol:
+                return X0, X, Qs, norm
+            if n % N_sweeps == 0:  # slow convergence -> get a better guess with Arnoldi
+                # first multiply Qs with the unitary relating X0 and X, such that they are in the gauge of X
+                U, _, V = lasy.svd(lasy.compose(X, X0.hc) if left else lasy.compose(X0.hc, X), new_labels=['vR', 'vL'])
+                if left:
+                    Qs[0] = lasy.tensors.partial_compose(Qs[0], lasy.compose(U, V), 'vL')
+                else:
+                    X = self.shift_Tensor_unit_cells(X, 1)
+                    Qs[-1] = lasy.compose(Qs[-1], self.shift_Tensor_unit_cells(lasy.compose(U, V), 1))
+                X.labels = ['vR*', 'vR'] if left else ['vL', 'vL*']
+                TM = TransferMatrix.from_Ns_Ms(Qs, self._B, transpose=left, unit_cell_width=self.unit_cell_width)
+                options = {'tol': max(0.1 * err, 1.0e-13), 'N_max': 20, **(arnoldi_params or {})}
+                X = TM.eigenvectors(v0=X, **options)[1][0]
+                X.labels = ['vL', 'vR']
+                if not left:
+                    X = self.shift_Tensor_unit_cells(X, -1)
+        raise RuntimeError(
+            f'canonical_form did not converge up to tol={tol}. '
+            f'Final error after {max_iters} iterations: {err}. '
+            f'Consider increasing the tolerance, but proceed with care.'
+        )
 
     def correlation_length(
         self, target: int = 1, tol_ev0: float | None = 1.0e-8, charge_sector=0, return_charges: bool = False

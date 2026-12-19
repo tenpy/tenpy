@@ -16,14 +16,14 @@ Ported from the tenpy v1 ``FQHModel`` / ``ScaledFermionSite`` / ``LaughlinStateB
 """
 
 # Copyright (C) TeNPy Developers, Apache license
-import functools
+import itertools
 import warnings
 from typing import Literal, NamedTuple
 
 import lasyten as lasy
 import numpy as np
+from scipy.linalg import expm
 
-from ..networks.mpo import MPOTransferMatrix
 from ..networks.mps import MPS, MPS_TOTAL_CHARGE_LABEL, InitialStateBuilder, TransferMatrix
 from ..tools.params import asConfig
 from .lattice import Chain
@@ -186,6 +186,7 @@ class FQHModel(ModelBuilder):
                     self.add_multi_site_coupling(-0.5 * Vmk, 'Cd.C.C.Cd', dx=[[m], [0], [m + k], [k]], plus_hc=True)
 
     def phi_n(self, n, x, y):
+        # phi_n(x,y) = exp(-i n kappa x - (y - n kappa)^2 / 2) / sqrt(Lx sqrt(pi))
         return np.exp(-1j * n * self.kappa * x - 0.5 * (y - n * self.kappa) ** 2) / np.sqrt(self.Lx * np.sqrt(np.pi))
 
     def m_density(self, results, psi, simulation, results_key='one_body_density_matrix', tol=1e-8, d_max=None):
@@ -195,6 +196,7 @@ class FQHModel(ModelBuilder):
             d_max = int(np.ceil(2 * np.sqrt(np.log(1 / tol)) / self.kappa))
         if psi.finite:
             d_max = min(d_max, psi.L - 1)
+        # G[m,d] = <c^dagger_m c_{m+d}>
         G = np.zeros((psi.L, d_max + 1), dtype=complex)
         G[:, 0] = np.real(psi.expectation_value('N'))
         if not psi.symmetry.trivial_shift:
@@ -219,6 +221,9 @@ class FQHModel(ModelBuilder):
             G = G[orbitals % G.shape[0]]
         else:
             orbitals = np.arange(G.shape[0])
+        # rho(x,y) = sum_{m,n} <c^dagger_m c_n> phi_m(x,y)^* phi_n(x,y)
+        #          = sum_{d>=0} (2 - delta_{d,0}) Re[exp(-i d kappa x) f_d(y)]
+        # f_d(y) = sum_m G[m,d] phi_m(0,y)^* phi_{m+d}(0,y)
         phi = self.phi_n(orbitals[:, None], 0.0, y[None, :])
         rho = np.zeros((len(x), len(y)))
         for d in range(d_max + 1):
@@ -234,659 +239,359 @@ class FQHChain(FQHModel):
 
 
 class LaughlinStateBuilder(InitialStateBuilder):
-    """TODO: Add documentation and check robustly compatibility with v2."""
+    r"""Exact MPS of the :math:`\nu = 1/q` Laughlin state, with optional quasiholes and quasielectrons.
 
-    class _Block(NamedTuple):
-        N: int
-        P: int
-        Nt: int | None = None
-        Pt: int | None = None
-        g: int | None = None
+    The virtual legs hold the states of a chiral boson :math:`\phi`, see :arxiv:`1208.4862`: the momentum `N`
+    and a partition of the level `P`. Quasielectrons need a second boson :math:`\tilde\phi`, see
+    :arxiv:`1711.01211`, with a momentum fixed by the number of quasiparticles to the left and a partition of
+    the level `Pt`.
 
-        @property
-        def label(self) -> str:  # lasyten forbids '-' in labels: minus is 'm'
-            items = [('N', self.N), ('P', self.P)]
-            if self.Nt is not None:
-                items += [('Nt', self.Nt), ('Pt', self.Pt), ('g', self.g)]
-            return ','.join(f'{k}={v}' for k, v in items).replace('-', 'm')
+    Quasiparticles need ``bc_MPS='segment'``. The segment is then embedded in the infinite ground states
+    :attr:`psi_left` and :attr:`psi_right`, for which :meth:`~tenpy.networks.mpo.MPOTransferMatrix.find_init_LP_RP`
+    gives the environments of the segment. Keep the quasiparticles, in particular quasielectrons, several magnetic
+    lengths away from the ends of the segment.
 
-        @classmethod
-        def from_label(cls, label: str) -> LaughlinStateBuilder._Block:
-            return cls(**{k: int(v.replace('m', '-')) for k, v in (kv.split('=') for kv in label.split(','))})
+    Parameters
+    ----------
+    lattice, options, model_dtype :
+        See :class:`~tenpy.networks.mps.InitialStateBuilder`.
+
+    Options
+    -------
+    .. cfg:config :: LaughlinStateBuilder
+        :include: InitialStateBuilder
+
+        q, Lx :
+            Same as for the :cfg:config:`FQHModel`.
+        |P|, |Pt| : int
+            Largest levels to keep. ``|Pt|`` defaults to 0, which is exact for a single quasielectron
+            without quasiholes, and is not used without quasielectrons.
+        |N| : int
+            Largest deviation of `N` from its center ``(q - 1) / 2``. At least ``q - 1``.
+        starting_sector : int | str
+            Which of the `q` degenerate ground states to take to the left of all quasiparticles, as the first
+            occupied site of the root pattern or as the pattern itself, e.g. ``'100'``.
+        S_min : float
+            Discard smaller Schmidt values. Only used for segment boundary conditions.
+        quasiholes, quasielectrons : list of dict
+            Keyword arguments for :meth:`add_quasihole` and :meth:`add_quasielectron`.
+
+    Attributes
+    ----------
+    psi_left, psi_right : :class:`~tenpy.networks.mps.MPS`
+        Infinite ground states with ``2 * q`` sites to the left and right of the segment.
+        Only set by :meth:`laughlin` for segment boundary conditions.
+
+    """
+
+    class _StateLabel(NamedTuple):
+        """Label for states of the chiral bosons on a virtual leg."""
+
+        N: int  # momentum of phi
+        d: int  # number of quasiholes minus quasielectrons to the left, momentum of phi-tilde: Nt = (q-1) d
+        P: int  # level of phi
+        Pt: int  # level of phi-tilde
+        todo: tuple[int, ...]  # the quasielectrons to the right
 
     def __init__(self, lattice, options, model_dtype=lasy.Dtype.complex128):
         options = asConfig(options, self.__class__.__name__)
         options.setdefault('method', 'laughlin')
         super().__init__(lattice, options, model_dtype)
-        if self.options.get('q', None) is None or self.options.get('Lx', None) is None:
-            raise ValueError('LaughlinStateBuilder needs the options `q` and `Lx`')
-        self.q = int(self.options.get('q', None))
-        if self.q % 2 == 0:
-            raise ValueError('Filling fraction q must be odd.')
-        self.Lx = float(self.options.get('Lx', None))
-        self.Ly = lattice.N_sites
+        self.q = q = options['q']
+        self.Lx = options['Lx']
+        self.kappa = 2 * np.pi / self.Lx
+        self.L = lattice.N_sites
         self.bc = lattice.bc_MPS
-        if self.Ly % self.q != 0:
-            raise ValueError('Length of the system must be a multiple of q.')
+        self.sites = lattice.mps_sites()
+        if q % 2 == 0:
+            raise ValueError('The Laughlin wave function needs an odd q, i.e. filling 1/q.')
+        if self.L % q != 0:
+            raise ValueError(f'The number of sites ({self.L}) must be a multiple of q={q}.')
         if self.bc not in ('infinite', 'segment'):
             raise NotImplementedError(f'bc_MPS={self.bc!r} is not supported; use "infinite" or "segment".')
-        self.sites = lattice.mps_sites()
-        self._p_leg = self.sites[0].leg
-        self._sym = self._p_leg.symmetry
-        self._conserve_N = self._sym.num_factors == 2
-        self._conserve_dipole = not self._sym.trivial_shift
-        self._backend = getattr(self.sites[0], 'backend', None)
-        self.kappa = 2 * np.pi / self.Lx
-        self.Q0 = 0
-        self.Qt0 = 0
-        self._quasihole_data = []
-        self._quasielectron_data = []
-        for qp in self.options.get('quasiholes', []):
+        if self.bc == 'infinite' and self.L % (2 * q) != 0:
+            raise NotImplementedError(f'An infinite MPS needs L to be a multiple of 2 * q = {2 * q}.')
+        self._quasiholes = []
+        self._quasielectrons = []
+        for qp in options.get('quasiholes', []):
             self.add_quasihole(**qp)
-        for qp in self.options.get('quasielectrons', []):
+        for qp in options.get('quasielectrons', []):
             self.add_quasielectron(**qp)
-        self._boundary_data = None
 
     @classmethod
     def from_model(cls, model, options=None):
-        options = dict(options or {})
-        options.setdefault('q', model.q)
-        options.setdefault('Lx', model.Lx)
-        return cls(model.lattice, options, model.dtype)
-
-    def laughlin(self):
-        n_qe = len(self._quasielectron_data)
-        n_qh = len(self._quasihole_data)
-        has_qe = n_qe > 0
-        has_qh = n_qh > 0
-        has_qp = has_qe or has_qh
-
-        if self._conserve_dipole and (has_qp or self.bc != 'infinite'):
-            raise NotImplementedError("conserve='dipole' needs infinite bc without quasiparticles.")
-
-        self._max_absP = self.options.get('|P|', None)
-        self._max_absN = self.options.get('|N|', None)
-        self._max_absPt = self.options.get('|Pt|', 0)
-        self._max_absNt = self.options.get('|Nt|', max(n_qh, n_qe) * (self.q - 1) if has_qe else 0)
-        self._S_min = self.options.get('S_min', 1e-14)
-        starting_sector = self.options.get('starting_sector', 0)
-
-        root_pattern_to_sector = {'0' * (self.q - i) + '1' + '0' * i: i for i in range(self.q)}
-        if isinstance(starting_sector, str):
-            if starting_sector not in root_pattern_to_sector:
-                raise ValueError(f'{starting_sector} is not a valid root pattern.')
-            starting_sector = root_pattern_to_sector[starting_sector]
-        elif starting_sector >= self.q:
-            warnings.warn(
-                f'The Laughlin ground state is only q-fold degenerate; using starting_sector '
-                f'{starting_sector} % {self.q} = {int(starting_sector) % self.q}.'
-            )
-        self._starting_sector = int(starting_sector) % self.q
-
-        if self._max_absP is None:
-            raise ValueError('Need to specify |P|.')
-        if self._max_absN is None:
-            raise ValueError('Need to specify |N|.')
-        if not isinstance(self._max_absP, int) or self._max_absP < 0:
-            raise ValueError(f'|P| must be non-negative integer, got {self._max_absP}')
-        if not isinstance(self._max_absN, int) or self._max_absN < 0:
-            raise ValueError(f'|N| must be non-negative integer, got {self._max_absN}')
-        if self._max_absN < self.q - 1:
-            raise ValueError(f'|N| must be >= q-1 = {self.q - 1}, got {self._max_absN}.')
-        if has_qe and self._max_absNt < max(n_qh, n_qe) * (self.q - 1):
-            raise ValueError(
-                f'|Nt| must be >= max(#quasiholes, #quasielectrons)*(q-1) = '
-                f'{max(n_qh, n_qe) * (self.q - 1)}, got {self._max_absNt}.'
-            )
-        if n_qe > 1 and self._max_absPt < 1:
-            warnings.warn(
-                '|Pt|=0 is exact for a *single* quasielectron only. Raise |Pt| to 1 or more '
-                'and check the result is converged in it.'
-            )
-        if n_qe == 1 and self._max_absPt != 0:
-            self._max_absPt = 0
-            warnings.warn('|Pt| has been automatically set to 0 as there is only one quasielectron present.')
-        if not has_qe and self._max_absPt != 0:
-            self._max_absPt = 0
-            warnings.warn('|Pt| has been automatically set to 0 as there are no quasielectrons present.')
-        if not has_qe and self._max_absNt != 0:
-            self._max_absNt = 0
-            warnings.warn('|Nt| has been automatically set to 0 as there are no quasielectrons present.')
-        if self.bc == 'infinite' and has_qp:
-            raise NotImplementedError(
-                'Cannot have infinite boundary conditions as the presence of '
-                'quasiparticles destroys translational invariance.'
-            )
-        if self.bc == 'infinite' and (self.Ly // self.q) % 2:
-            raise NotImplementedError(
-                f'An infinite MPS with L={self.Ly} sites holds an odd number of fermions per unit cell, '
-                'and tenpy v2 cannot bring such an MPS into canonical form yet. Use L a multiple of 2q.'
-            )
-
-        self._N_c = self.Q0 + (self.q - 1) // 2
-        self._Nt_c = self.Qt0
-        self._set_partitions()
-        self._set_p_index_maps()
-        self._set_p_charge_sectors()
-        self._n_part = [len(self._partitions[P]) for P in range(max(self._max_absP, self._max_absPt) + 1)]
-
-        self._A = self._calc_A(np.sqrt(self.q))
-        self._A_qh = self._calc_A(1 / np.sqrt(self.q))
-        self._At_qh = self._calc_A(1 / np.sqrt(self.q * (self.q - 1)))
-        self._A_qe = self._calc_A((self.q - 1) / np.sqrt(self.q))
-        self._At_qe = self._calc_A(-(self.q - 1) / np.sqrt(self.q * (self.q - 1)))
-
-        qh_at_site = [next((qh for qh in self._quasihole_data if int(qh['y']) == i), None) for i in range(self.Ly)]
-
-        Bs = []
-        sector = self._starting_sector
-        walls = 0
-        for site_index, qh in enumerate(qh_at_site):
-            if has_qe:
-                B = self._insert_Qe(site_index, sector, walls)
-            else:
-                B = self._calc_B(site_index, sector, False, walls)
-            if qh is not None:
-                layers = [n_qe - bin(g).count('1') for g in range(2**n_qe)]
-                B = self._insert_Qh(B, qh['x'], qh['y'], qh['p'], sector, has_qe, layers, walls)
-                sector = (sector + 1) % self.q
-                walls += 1
-            Bs.append(B)
-        for i in range(self.Ly - 1):
-            if Bs[i].domain[0] != Bs[i + 1].codomain[0]:
-                raise RuntimeError(f'virtual legs of the B tensors do not match on bond {i + 1}')
-
-        if self.bc == 'segment':
-            left, right = self._calc_boundaries(
-                Bs[0].codomain[0], Bs[-1].domain[0], self._starting_sector, (sector - n_qe) % self.q
-            )
-            Bs[0] = lasy.planar_contraction(left['S'], Bs[0], ['vR'], ['vL'])
-            Bs[-1] = lasy.compose(Bs[-1], right['S'])
-            if np.any(right['total']):
-                domain = lasy.TensorProduct(
-                    [lasy.ElementarySpace.from_defining_sectors(self._sym, [right['total']]), right['env_leg']],
-                    self._sym,
-                    Bs[-1].domain.sector_decomposition,
-                    Bs[-1].domain.multiplicities,
-                )  # vR split into [total charge, env_leg], with the same coupled sectors
-                labels = ['vL', 'p', 'vR', MPS_TOTAL_CHARGE_LABEL]
-                Bs[-1] = lasy.SymmetricTensor(Bs[-1].data, Bs[-1].codomain, domain, Bs[-1].backend, labels)
-                Bs[-1] = lasy.HiddenLegTensor(Bs[-1], [MPS_TOTAL_CHARGE_LABEL])
-            self._boundary_data = (left, right)
-
-        legs = [B.codomain[0] for B in Bs] + [right['env_leg'] if self.bc == 'segment' else Bs[0].codomain[0]]
-        SVs = [
-            lasy.DiagonalTensor.from_eye(leg, self._backend, ['vL', 'vR'], lasy.Dtype.float64) / np.sqrt(leg.dim)
-            for leg in legs
-        ]
-        psi = MPS(self.sites, Bs, SVs, bc=self.bc, form=None, unit_cell_width=self.Ly)
-        psi.canonical_form(**({'cutoff': self._S_min} if psi.finite else {}))
-        return psi
-
-    def segment_env(self, model_inf, psi, left):
-        if self._boundary_data is None:
-            raise ValueError('call `laughlin()` (or `run()`) with segment boundary conditions first')
-        edge = self._boundary_data[0 if left else 1]
-
-        def inv_sqrt(G):
-            G = (G + G.conj().T) / 2
-            w, V = np.linalg.eigh(G / np.trace(G))
-            w = np.where(w > 1e-14 * w.max(), w, np.inf)
-            return (V / np.sqrt(w)) @ V.conj().T
-
-        Bs = [self._calc_B(b, edge['sector']) for b in range(2 * self.q)]  # two cells: even fermion parity
-        SVs = [
-            lasy.DiagonalTensor.from_eye(B.codomain[0], self._backend, ['vL', 'vR'], lasy.Dtype.float64)
-            / np.sqrt(B.codomain[0].dim)
-            for B in Bs
-        ]
-        sites = [self.sites[i % self.Ly] for i in range(2 * self.q)]
-        can = MPS(sites, Bs, SVs + SVs[:1], bc='infinite', form=None, unit_cell_width=2 * self.q)
-        can.canonical_form()
-        can_Bs = [can.get_B(i, 'A' if left else 'B') for i in range(2 * self.q)]
-        G = TransferMatrix.from_Ns_Ms(Bs, Bs, transpose=left).eigenvectors(N_max=20)[1][0]
-        G = G.to_numpy(understood_braiding=True)
-        M = TransferMatrix.from_Ns_Ms(can_Bs, Bs, transpose=left).eigenvectors(N_max=20)[1][0]
-        M = M.to_numpy(understood_braiding=True)
-        W = M @ inv_sqrt(G)
-        W *= np.sqrt(min(W.shape) / np.trace(W.conj().T @ W))
-        W = W @ edge['emb'].to_numpy(understood_braiding=True).T
-        H = model_inf.H_MPO
-        if (psi.L // self.q) % 2:
-            H = H.copy()
-            H.enlarge_mps_unit_cell(2)
-        can.enlarge_mps_unit_cell(H.L // (2 * self.q))
-        env = MPOTransferMatrix.find_init_LP_RP(H, can)
-        if left:
-            E = env['init_LP']
-            Z = lasy.SymmetricTensor.from_dense_block(
-                W,
-                codomain=[E.get_leg('vR').dual],
-                domain=[psi.segment_boundaries[0].get_leg('vL')],
-                backend=psi.backend,
-                labels=['vL', 'vR'],
-                understood_braiding=True,
-            )
-            E = lasy.planar_contraction(E, Z, ['vR'], ['vL'])
-            return lasy.planar_contraction(E, Z.hc, ['vR*'], ['vL*'])
-        E = env['init_RP']
-        Z = lasy.SymmetricTensor.from_dense_block(
-            W.T,
-            codomain=[psi.segment_boundaries[1].get_leg('vR').dual],
-            domain=[E.get_leg('vL')],
-            backend=psi.backend,
-            labels=['vL', 'vR'],
-            understood_braiding=True,
-        )
-        E = lasy.planar_contraction(E, Z, ['vL'], ['vR'])
-        return lasy.planar_contraction(E, Z.hc, ['vL*'], ['vR*'])
+        """Initialize with `q` and `Lx` of an :class:`FQHModel`."""
+        return cls(model.lattice, {'q': model.q, 'Lx': model.Lx, **(options or {})}, model.dtype)
 
     def add_quasihole(self, y, x=None):
-        if x is not None and (x >= self.Lx or x < 0):
-            raise ValueError(f'x-coordinate is out of bounds! (x={x} / Lx={self.Lx})')
-        if y >= self.Ly or y < 0:
-            raise ValueError(f'y-coordinate is out of bounds! (y={y} / Ly={self.Ly})')
-        self._quasihole_data.append({'x': x, 'y': y, 'p': None})
+        """Add a quasihole at `y` (in units of orbitals) and `x`, or in a momentum state for ``x=None``."""
+        if not 0 <= y < self.L or (x is not None and not 0 <= x < self.Lx):
+            raise ValueError(f'Position (x={x}, y={y}) is outside of the cylinder.')
+        self._quasiholes.append((y, x))
         return self
 
     def add_quasielectron(self, y, x=None):
-        if x is not None and (x >= self.Lx or x < 0):
-            raise ValueError(f'x-coordinate is out of bounds! (x={x} / Lx={self.Lx})')
-        if y >= self.Ly or y < 0:
-            raise ValueError(f'y-coordinate is out of bounds! (y={y} / Ly={self.Ly})')
-        self._quasielectron_data.append({'x': x, 'y': y, 'p': None})
+        """Add a quasielectron at `y` (in units of orbitals) and `x`, or in a momentum state for ``x=None``."""
+        if not 0 <= y < self.L or (x is not None and not 0 <= x < self.Lx):
+            raise ValueError(f'Position (x={x}, y={y}) is outside of the cylinder.')
+        self._quasielectrons.append((y, x))
         return self
 
-    @classmethod
-    def _generate_partitions(cls, n):
-        if n == 0:
-            yield []
-        if n <= 0:
-            return
-        partition = [n]
-        last_nonunit = (n > 1) - 1
-        while True:
-            yield partition
-            if last_nonunit < 0:
-                return
-            if partition[last_nonunit] == 2:
-                partition[last_nonunit] = 1
-                partition.append(1)
-                last_nonunit -= 1
+    def laughlin(self):
+        """Build the MPS."""
+        if self.bc == 'infinite' and (self._quasiholes or self._quasielectrons):
+            raise ValueError("Quasiparticles break translation invariance and need bc_MPS='segment'.")
+        if self.bc == 'segment' and not self.sites[0].symmetry.trivial_shift:
+            raise NotImplementedError("conserve='dipole' needs infinite bc without quasiparticles.")
+        psi = self._raw_psi()
+        if self.bc == 'infinite':
+            psi.canonical_form_infinite2()
+        else:
+            psi = self._attach_ground_states(psi)
+            psi.canonical_form(cutoff=self.options.get('S_min', 1e-14, 'real'))
+        return psi
+
+    def _raw_psi(self):
+        """The MPS with the states of the bosons on the virtual legs, not in canonical form."""
+        q = self.q
+        self._max_P, self._max_N = self.options['|P|'], self.options['|N|']
+        if self._max_P < 0 or self._max_N < q - 1:
+            raise ValueError(f'Need |P| >= 0 and |N| >= q - 1 = {q - 1}.')
+        self._max_Pt = self.options.get('|Pt|', 0, int) if self._quasielectrons else 0
+        if self._max_Pt == 0 and self._quasielectrons and len(self._quasielectrons) + len(self._quasiholes) > 1:
+            warnings.warn('|Pt|=0 is exact for a single quasielectron only. Check convergence in |Pt|.')
+        sector = self.options.get('starting_sector', 0)
+        if isinstance(sector, str):
+            if len(sector) != q or sector.strip('0') != '1':
+                raise ValueError(f'{sector!r} is not a valid root pattern.')
+            sector = sector.index('1')
+        self._sector = sector % q
+
+        # the partitions of each level n: their largest part m, followed by a partition of n - m into parts <= m
+        self._partitions = parts = [[()]]
+        for n in range(1, max(self._max_P, self._max_Pt) + 1):
+            parts.append([(m, *p) for m in range(1, n + 1) for p in parts[n - m] if m >= max(p, default=0)])
+        # electron:          :exp(i sqrt(q) phi):
+        # quasihole:         :exp(i/sqrt(q) phi + i(q-1)/sqrt(q(q-1)) phit):          cf. Eq. (9) of 1711.01211
+        # modified electron: :exp(i(q-1)/sqrt(q) phi - i(q-1)/sqrt(q(q-1)) phit):     cf. Eq. (10) of 1711.01211
+        #                    (its derivative gives the factor l+1-k in _quasielectron)
+        self._V_electron = self._vertex_operator(np.sqrt(q), 0)
+        self._V_quasihole = self._vertex_operator(1 / np.sqrt(q), (q - 1) / np.sqrt(q * (q - 1)))
+        self._V_quasielectron = self._vertex_operator((q - 1) / np.sqrt(q), -(q - 1) / np.sqrt(q * (q - 1)))
+
+        bonds = [self._cft_state_labels(b) for b in range(self.L + (self.bc == 'segment'))]
+        return MPS.from_block_func(self.sites, bonds, self._calc_B_blocks, self.bc, unit_cell_width=self.L)
+
+    def _calc_A(self, beta, max_level):
+        r"""Matrix elements of :math:`:e^{i \beta \phi}:` between the partitions, without the zero mode.
+
+        Returns a nested list with a block for each pair of levels.
+        """
+        # A_{mu,mu'} = prod_m <n_m| exp(beta/sqrt(m) a^dagger) exp(-beta/sqrt(m) a) |n'_m>
+        # where n_m is the number of parts m in the partition mu, and [a, a^dagger] = 1
+        partitions = sum(self._partitions[: max_level + 1], [])
+        a = np.diag(np.sqrt(np.arange(1, max_level + 1)), 1)
+        A = np.ones([len(partitions)] * 2)
+        for m in range(1, max_level + 1):
+            mode = expm(beta / np.sqrt(m) * a.T) @ expm(-beta / np.sqrt(m) * a)
+            n_m = [mu.count(m) for mu in partitions]
+            A *= mode[np.ix_(n_m, n_m)]
+        ends = np.cumsum([len(level) for level in self._partitions[:max_level]], dtype=int)
+        return [np.split(rows, ends, axis=1) for rows in np.split(A, ends)]
+
+    def _vertex_operator(self, beta, beta_t):
+        r"""Matrix elements of :math:`:e^{i \beta \phi + i \tilde\beta \tilde\phi}:` without the zero modes.
+
+        Returns a dict with a block for each ``P, Pt, Pp, Ptp``, i.e. for the levels to the left and right.
+        """
+        # V_{(mu,mut),(mu',mut')} = A^beta_{mu,mu'} * A^beta_t_{mut,mut'}
+        A, At = self._calc_A(beta, self._max_P), self._calc_A(beta_t, self._max_Pt)
+        levels = itertools.product(range(self._max_P + 1), range(self._max_Pt + 1), repeat=2)
+        return {(P, Pt, Pp, Ptp): np.kron(A[P][Pp], At[Pt][Ptp]) for P, Pt, Pp, Ptp in levels}
+
+    def _cft_state_labels(self, b):
+        """Labels, charges and number of the states on bond `b`, see `bonds` in :meth:`MPS.from_block_func`."""
+        q, L = self.q, self.L
+        sym = self.sites[0].symmetry
+        conserved = {1: ['parity'], 2: ['N', 'parity'], 3: ['N', 'dipole', 'parity']}[sym.sector_ind_len]
+        num_qh = sum(y < b for y, _ in self._quasiholes)
+        num_qe = len(self._quasielectrons)
+        at_edge = self.bc == 'segment' and b in (0, L)  # only the ground state outside of the segment
+        # number of quasielectrons to the right
+        nums_todo = [num_qe if b == 0 else 0] if at_edge else range(num_qe + 1)
+        center = (q - 1) // 2
+        states = {}
+        for todo in itertools.chain(*(itertools.combinations(range(num_qe), num) for num in nums_todo)):
+            d = num_qh - (num_qe - len(todo))
+            for N in range(center - self._max_N, center + self._max_N + 1):
+                # root pattern: (N + b - sector - d) mod q = 0
+                if (N + b - self._sector - d) % q != 0:
+                    continue
+                for P in range(self._max_P + 1):
+                    for Pt in [0] if at_edge else range(self._max_Pt + 1):
+                        # N: N - d,   dipole: b*N + N(N-1)/2 + q*P,   parity: (N - d + b) mod 2
+                        charges = {'N': N - d, 'dipole': b * N + N * (N - 1) // 2 + q * P, 'parity': (N - d + b) % 2}
+                        dim = len(self._partitions[P]) * len(self._partitions[Pt])
+                        states[self._StateLabel(N, d, P, Pt, todo)] = ([charges[c] for c in conserved], dim)
+        return states
+
+    def _calc_B_blocks(self, i, left):
+        """The blocks of the tensor on site `i`, see :meth:`MPS.from_block_func`."""
+        blocks = itertools.chain(self._electron(left), *(self._quasielectron(i, left, n) for n in left.todo))
+        for y, x in self._quasiholes:
+            if int(y) == i:
+                blocks = self._apply_quasihole(blocks, i, y, x)
+        return blocks
+
+    def _U(self, state):
+        """U(N,d,P,Pt) = exp(-kappa^2 [(N^2 + N)/(2q) + (q-1) d^2/(2q) + P + Pt])"""
+        N, d, P, Pt, _ = state
+        return np.exp(-(self.kappa**2) * ((N**2 + N + (self.q - 1) * d**2) / (2 * self.q) + P + Pt))
+
+    def _electron(self, left):
+        """An empty orbital, or an orbital with an electron."""
+        # empty:    N' = N-1,     P' = P
+        # B = U(N',P') * delta_{mu,mu'}                  cf. Eq. (D2) of 1711.01211
+        right = left._replace(N=left.N - 1)
+        dim = len(self._partitions[left.P]) * len(self._partitions[left.Pt])
+        yield 'empty', right, self._U(right) * np.eye(dim)
+
+        # full:     N' = N+q-1,   P' = P-N
+        # B = U(N',P') * A^{sqrt(q)}_{mu,mu'}            cf. Eq. (D3) of 1711.01211
+        right = left._replace(N=left.N + self.q - 1, P=left.P - left.N)
+        if 0 <= right.P <= self._max_P:
+            yield 'full', right, self._U(right) * self._V_electron[left.P, left.Pt, right.P, right.Pt]
+
+    def _quasielectron(self, i, left, n):
+        """An orbital with the modified electron of quasielectron `n`."""
+        q, kappa = self.q, self.kappa
+        N, d, P, Pt, todo = left
+        y, x = self._quasielectrons[n]
+        l = i - self._sector
+        # m = (N+l-d)/q electrons to the left, and s quasielectrons with a larger index to the right
+        m = (N + l - d) // q
+        s = sum(other > n for other in todo)
+        # kernel position eta = y - sector + 2*shift, where shift = q + (q-1) d_y compensates for the charge
+        # d_y to the left of y
+        shift = q + (q - 1) * self._charge_left_of(y)
+        eta = y - self._sector + 2 * shift
+        # full:     N' = N+q-2,   d' = d-1,   P'+Pt' = P+Pt - N + 1 - k + m + d
+        # B = (-1)^(m+s) * (l+1-k) * exp(kappa^2 E + i kappa k x) * U(N',d',P',Pt') * V_{mu,mu'}
+        # E = eta - (l+qk)/2 - [(l-qk)^2 + (eta-qk)^2]/(2q)           cf. Eqs. (D6), (D8) of 1711.01211
+        # momentum state:   only k = round((y - sector + shift)/q), without x
+        for Pp, Ptp in itertools.product(range(self._max_P + 1), range(self._max_Pt + 1)):
+            k = P + Pt - Pp - Ptp - N + 1 + m + d
+            if x is None and k != round((y - self._sector + shift) / q):
                 continue
-            replacement = partition[last_nonunit] - 1
-            total_replaced = replacement + len(partition) - last_nonunit
-            reps, rest = divmod(total_replaced, replacement)
-            partition[last_nonunit:] = reps * [replacement]
-            if rest:
-                partition.append(rest)
-            last_nonunit = len(partition) - (partition[-1] == 1) - 1
+            E = eta - (l + q * k) / 2 - ((l - q * k) ** 2 + (eta - q * k) ** 2) / (2 * q)
+            amplitude = (-1.0) ** (m + s) * (l + 1 - k) * np.exp(kappa**2 * E + 1j * kappa * k * (x or 0))
+            right = self._StateLabel(N + q - 2, d - 1, Pp, Ptp, tuple(other for other in todo if other != n))
+            yield 'full', right, amplitude * self._U(right) * self._V_quasielectron[P, Pt, Pp, Ptp]
 
-    def _set_partitions(self):
-        result = {}
-        for n in range(max(self._max_absP, self._max_absPt) + 1):
-            result[n] = [tuple(p.copy()) for p in self._generate_partitions(n)][::-1]
-        self._partitions = result
+    def _apply_quasihole(self, blocks, i, y, x):
+        """Multiply `blocks` of site `i` with the quasihole operator on the bond to the right."""
+        q, kappa = self.q, self.kappa
+        dt = y - i + q / 2 - 1
+        shift = (q - 1) * self._charge_left_of(y)
+        # B -> B H   with   N' = N+1,   d' = d+1,   k = P'+Pt' - P-Pt + m + d
+        # H = (-1)^(m+d) * exp(-i kappa k x) * (U(N,d,P,Pt) / U(N',d',P',Pt'))^dt * V_{mu,mu'}
+        #                                               cf. Eq. (C15) of 1711.01211 and Eq. (35) of 1208.4862
+        # with m = (N+i+1-sector-d)/q electrons to the left
+        # momentum state:   only k = round((y - sector + shift)/q), without x
+        for p, left, block in blocks:
+            N, d, P, Pt, todo = left
+            if not (0 <= N - (q - 1) // 2 + self._max_N <= 2 * self._max_N):
+                continue  # beyond the cutoff
+            m = (N + i + 1 - self._sector - d) // q
+            for Pp, Ptp in itertools.product(range(self._max_P + 1), range(self._max_Pt + 1)):
+                k = Pp + Ptp - P - Pt + m + d
+                if x is None and k != round((y - self._sector + shift) / q):
+                    continue
+                right = self._StateLabel(N + 1, d + 1, Pp, Ptp, todo)
+                amplitude = (-1.0) ** (m + d) * np.exp(-1j * kappa * k * (x or 0))
+                amplitude *= (self._U(left) / self._U(right)) ** dt
+                yield p, right, amplitude * block @ self._V_quasihole[P, Pt, Pp, Ptp]
 
-    def _set_p_index_maps(self):
-        index_to_p = {}
-        p_to_index = {}
-        idx = 0
-        for n in range(max(self._max_absP, self._max_absPt) + 1):
-            for p in self._partitions[n]:
-                index_to_p[idx] = p
-                p_to_index[p] = idx
-                idx += 1
-        self._i_to_p_map = index_to_p
-        self._p_to_i_map = p_to_index
+    def _charge_left_of(self, y):
+        """Number of quasiholes minus quasielectrons to the left of `y`, where those at `y` count half."""
+        # d_y = sum_qh theta(y - y_qh) - sum_qe theta(y - y_qe)   with theta(0) = 1/2
+        charge = sum(np.heaviside(y - y_qh, 0.5) for y_qh, _ in self._quasiholes)
+        return charge - sum(np.heaviside(y - y_qe, 0.5) for y_qe, _ in self._quasielectrons)
 
-    def _set_p_charge_sectors(self):
-        result = {}
-        p1 = 0
-        for n in range(max(self._max_absP, self._max_absPt) + 1):
-            p2 = p1 + len(self._partitions[n])
-            result[n] = (p1, p2)
-            p1 = p2
-        self._p_charge_sectors = result
+    def _attach_ground_states(self, psi):
+        """Replace the outer legs of the segment by the ones of the infinite ground states next to it."""
+        q, L = self.q, self.L
+        sym = self.sites[0].symmetry
+        options = {key: self.options[key] for key in ['q', 'Lx', '|P|', '|N|', 'starting_sector']}
+        lattice = Chain(2 * q, self.sites[0], bc='periodic', bc_MPS='infinite')
+        raw_left = LaughlinStateBuilder(lattice, options, self.model_dtype)._raw_psi()
+        self.psi_left = raw_left.copy()
+        self.psi_left.canonical_form_infinite2()
+        # to the right of the quasiparticles, the root pattern is shifted by their charge d
+        d = len(self._quasiholes) - len(self._quasielectrons)
+        raw_right, self.psi_right = raw_left.copy(), self.psi_left.copy()
+        for ground_state in (raw_right, self.psi_right):
+            ground_state.roll_mps_unit_cell(-((L - d + q * (d % 2)) % (2 * q)))
 
-    def _calc_A(self, beta):
-        alpha = beta * beta
-        p_dim = self._p_charge_sectors[self._max_absP][1]
-        A = np.zeros([p_dim, p_dim], dtype=complex)
-        A[0, 0] = 1
-        for P_idx in range(1, p_dim):
-            P = self._i_to_p_map[P_idx]
-            mul = 1
-            f = -alpha / P[0]
-            for n in range(1, len(P)):
-                if P[n] == P[n - 1]:
-                    mul += 1
-                else:
-                    mul = 1
-                f /= mul * -P[n]
-                f *= alpha
-            A[0, P_idx] = f
-            A[P_idx, 0] = 1
-        for P_idx in range(1, p_dim):
-            for Pp_idx in range(1, p_dim):
-                P = self._i_to_p_map[P_idx]
-                Pp = self._i_to_p_map[Pp_idx]
-                m = P[-1]
-                P_idx_sub_m = self._p_to_i_map[P[:-1]]
-                A[P_idx, Pp_idx] = A[P_idx_sub_m, Pp_idx]
-                if m in Pp:
-                    k = Pp.index(m)
-                    A[P_idx, Pp_idx] += A[P_idx_sub_m, self._p_to_i_map[Pp[:k] + Pp[k + 1 :]]]
-        f = np.sqrt(np.abs(A[0]))
-        A *= np.outer(f, 1 / f)
-        if beta < 0:
-            ell = np.array([len(self._i_to_p_map[i]) for i in range(p_dim)])
-            A *= (-1.0) ** (ell[:, None] + ell[None, :])
-        return A.copy()
-
-    def _U(self, P, N, Pt=0, Nt=0, dt=1):
-        return np.exp(
-            -(self.kappa**2)
-            * dt
-            * (0.5 * (N**2 + N) / self.q + P + 1 / (6 * self.q) + 0.5 * Nt**2 / (self.q * (self.q - 1)) + Pt)
+        # B^0 -> X_L B^0   and   B^{L-1} -> B^{L-1} X_R^T   with the edge matrices X_L, X_R
+        Bs = [psi.get_B(i, None) for i in range(L)]
+        leg_L, leg_R = Bs[0].get_leg('vL'), Bs[-1].get_leg('vR').dual
+        total_charge = sym.multiple_fusion(
+            leg_R.sectors_of_basis[0], sym.dual_sector(raw_right.get_B(0, None).get_leg('vL').sectors_of_basis[0])
         )
-
-    def _calc_B(self, bond_index, sector, with_Qt=False, walls=0, shift=(0, 0, 0)):
-        vL = self._virtual_leg(bond_index, with_Qt, sector, walls)
-        vR = self._virtual_leg(bond_index + 1, with_Qt, sector, walls)
-        cells = {}
-        for label in vL.summand_labels:
-            blk = self._Block.from_label(label)
-            Pt = blk.Pt if with_Qt else 0
-            Nt = blk.Nt if with_Qt else 0
-            right = blk._replace(N=blk.N - 1)  # empty orbital
-            if vR.has_summand_label(right.label):
-                mat = self._U(right.P, right.N, Pt, Nt) * np.eye(self._n_part[blk.P] * self._n_part[Pt])
-                cells[label, right.label] = (False, mat)
-            right = blk._replace(N=blk.N + self.q - 1, P=blk.P - blk.N + self.Q0)  # occupied orbital
-            if vR.has_summand_label(right.label):
-                A = self._A[slice(*self._p_charge_sectors[blk.P]), slice(*self._p_charge_sectors[right.P])]
-                mat = self._U(right.P, right.N, Pt, Nt) * np.kron(A, np.eye(self._n_part[Pt]))
-                cells[label, right.label] = (True, mat)
-        p_leg = self.sites[bond_index % self.Ly].leg
-        return self._block_tensor(vL, vR, cells, shift_L=shift, shift_R=shift, p_leg=p_leg)
-
-    def _calc_Qh(self, x, y, p, sector, with_Qt, walls, Nt_rel=0, shift=(0, 0, 0)):
-        bond = int(y)
-        dt = y - bond
-        bond += 1
-        vL = self._virtual_leg(bond, with_Qt, sector, walls)
-        vR = self._virtual_leg(bond, with_Qt, sector + 1, walls + 1)
-        r0_loc = (int(sector) - bond - self.Q0) % self.q
-        if x is None and p is None:
-            p = int(np.round((y - int(y) - r0_loc) / self.q))
-        Pt_range = range(self._max_absPt + 1) if with_Qt else [0]
-        cells = {}
-        for label in vL.summand_labels:
-            N, P, Nt, Pt, _ = self._Block.from_label(label)
-            Nt = Nt if with_Qt else 0
-            Pt = Pt if with_Qt else 0
-            Np = N + 1
-            Ntp = Nt + self.q - 1 if with_Qt else 0
-            dQ = (N - self.Q0) + ((Nt - self.Qt0) if with_Qt else 0)
-            m, rem = divmod(dQ - r0_loc - (Nt_rel if with_Qt else 0), self.q)
-            pref = (-1 + 0j) ** ((dQ + bond) / self.q)
-            for Pp in range(self._max_absP + 1):
-                for Ptp in Pt_range:
-                    right = self._Block(Np, Pp, Ntp, Ptp, 0) if with_Qt else self._Block(Np, Pp)
-                    if not vR.has_summand_label(right.label):
-                        continue
-                    if p is not None and not (rem == 0 and (Pp - P) + (Ptp - Pt) + m == p):
-                        continue
-                    expo = self._U(P, N, Pt, Nt, dt) * self._U(Pp, Np, Ptp, Ntp, dt)
-                    if p is None:
-                        expo *= np.exp((-1j * self.kappa * x) * (Pp - P + Ptp - Pt + dQ / self.q))
-                    A = self._A_qh[slice(*self._p_charge_sectors[P]), slice(*self._p_charge_sectors[Pp])]
-                    At = self._At_qh[slice(*self._p_charge_sectors[Pt]), slice(*self._p_charge_sectors[Ptp])]
-                    cells[label, right.label] = pref * expo * np.kron(A, At)
-        return self._block_tensor(vL, vR, cells, with_p=False, shift_L=shift, shift_R=shift)
-
-    def _calc_Qe(self, x, y, p, bond, n_el, sector, walls, shift_L=(0, 0, 0), shift_R=(0, 0, 0)):
-        l_shift = (self._starting_sector - self.Q0) % self.q
-        l = bond - l_shift
-        eta = y + self.q + 1
-        tau_xi = eta * self.kappa
-        k_max = int(np.round(self.Ly / self.q)) - n_el + 1
-
-        def fk(k):
-            return k * (self.q - 1) * (n_el - 1) / k_max
-
-        if x is None and p is None:
-            p = int(np.round((y - 1 - l_shift) / self.q))
-        if p is not None and abs(int(p)) > k_max:
-            raise ValueError(
-                f'angular momentum p={p} is outside the mode range of this chain '
-                f'(|p| <= k_max = {k_max} for Ly={self.Ly}, q={self.q}, n_el={n_el}).'
-            )
-        k_range = range(-k_max, k_max + 1) if p is None else [int(p)]
-        vL = self._virtual_leg(bond, True, sector, walls)
-        vR = self._virtual_leg(bond + 1, True, (sector - 1) % self.q, walls)
-        cells = {}
-        for label in vL.summand_labels:
-            N, P, Nt, Pt, _ = self._Block.from_label(label)
-            dQ = N - self.Q0 + Nt - self.Qt0 + l
-            if dQ % self.q:
-                continue
-            pref_N = (-1 + 0j) ** ((N - self.Q0 + l - (Nt - self.Qt0) / (self.q - 1)) / self.q)
-            expo_N = np.exp(-(self.kappa**2) * (0.5 * l**2 / self.q + l * (0.5 * self.q - self.Q0 - self.Qt0) / self.q))
-            for k in k_range:
-                for Ptp in range(self._max_absPt + 1):
-                    Pp = P + Pt - Ptp - N + self.Q0 - k + 1 + dQ // self.q
-                    right = self._Block(N + self.q - 2, Pp, Nt - (self.q - 1), Ptp, 0)
-                    if not vR.has_summand_label(right.label):
-                        continue
-                    pref = (l + 1 - k - fk(k)) * pref_N
-                    expo = expo_N * np.exp(self.kappa**2 * k * (l - 0.5 * self.q - self.Q0))
-                    if p is None:
-                        expo *= (
-                            np.exp(1j * self.kappa * k * x)
-                            * np.exp(-(self.kappa**2) * self.q * k**2)
-                            * np.exp(self.kappa * k * tau_xi)
-                        )
-                    A = self._A_qe[slice(*self._p_charge_sectors[P]), slice(*self._p_charge_sectors[Pp])]
-                    At = self._At_qe[slice(*self._p_charge_sectors[Pt]), slice(*self._p_charge_sectors[Ptp])]
-                    mat = pref * expo * self._U(Pp, right.N, Ptp, right.Nt) * np.kron(A, At)
-                    key = (label, right.label)
-                    cells[key] = cells[key] + mat if key in cells else mat
-        scale = np.exp(-0.5 * tau_xi**2 / self.q) if p is None else 1.0
-        cells = {key: (True, scale * mat) for key, mat in cells.items()}  # acts on the occupied orbital only
-        return self._block_tensor(vL, vR, cells, shift_L=shift_L, shift_R=shift_R)
-
-    def _calc_boundaries(self, leg_L, leg_R, sector_L, sector_R):
-        n_qe = len(self._quasielectron_data)
-        result = []
-        for left, sector, leg in ((True, sector_L, leg_L), (False, sector_R, leg_R)):
-            Bs_env = [self._calc_B(b, sector) for b in range(2 * self.q)]  # two cells: even fermion parity
-            raw = Bs_env[0].codomain[0]
-            edge_of = {}
-            for label in raw.summand_labels:
-                blk = self._Block.from_label(label)
-                if n_qe and left:
-                    blk = self._Block(blk.N - n_qe, blk.P, self.Qt0 - n_qe * (self.q - 1), 0, 2**n_qe - 1)
-                elif n_qe:
-                    blk = self._Block(blk.N, blk.P, self.Qt0 + (len(self._quasihole_data) - n_qe) * (self.q - 1), 0, 0)
-                if not leg.has_summand_label(blk.label):
-                    raise ValueError(f'ground-state block {label} is missing on the edge ({blk.label}); raise |Nt|?')
-                edge_of[label] = blk.label
-            ch_edge = {lab: s.sector_decomposition[0] for lab, s in zip(leg.summand_labels, leg.spaces)}
-            ch_raw = {lab: s.sector_decomposition[0] for lab, s in zip(raw.summand_labels, raw.spaces)}
-            diffs = {
-                tuple(self._sym.multiple_fusion(ch_edge[e], self._sym.dual_sector(ch_raw[r])))
-                for r, e in edge_of.items()
-            }
-            if len(diffs) != 1:
-                raise RuntimeError(f'the {"left" if left else "right"} edge does not fit to the ground state')
-            total = np.array(diffs.pop())
-            if left and np.any(total):
-                raise RuntimeError('the left edge should carry the charges of the ground state')
-            env_leg = leg
-            if not left:
-                spaces = [
-                    lasy.ElementarySpace.from_basis(
-                        self._sym, [self._sym.multiple_fusion(ch_edge[lab], self._sym.dual_sector(total))] * s.dim
-                    )
-                    for lab, s in zip(leg.summand_labels, leg.spaces)
-                ]
-                env_leg = lasy.DirectSumSpace.from_spaces(spaces, summand_labels=leg.summand_labels)
-
-            rho = TransferMatrix.from_Ns_Ms(Bs_env, Bs_env, transpose=left).eigenvectors(N_max=20)[1][0]
-            rho = lasy.transpose(rho)  # endomorphism whose dense form is the fixed-point matrix
-            rho = 0.5 * (rho + lasy.dagger(rho))
-            rho = rho / lasy.trace(rho)
-            w, V = lasy.eigh(rho, new_labels=['k', 'k*'])
-            w_np = w.diagonal_as_numpy().real
-            w_np = np.where(w_np > len(w_np) * np.finfo(float).eps * np.max(w_np), np.sqrt(np.abs(w_np)), 0.0)
-            w = lasy.DiagonalTensor.from_diag_block(w_np, w.leg, self._backend, labels=w.labels.as_list())
-            sq = lasy.compose(lasy.compose(V, w), lasy.dagger(V)).to_numpy(understood_braiding=True)
-
-            off = np.cumsum([0] + [space.dim for space in raw.spaces])
-            cells = {}
-            for i, lab_i in enumerate(raw.summand_labels):
-                for j, lab_j in enumerate(raw.summand_labels):
-                    cell = sq[off[i] : off[i + 1], off[j] : off[j + 1]]
-                    if np.any(cell):
-                        cells[edge_of[lab_i], edge_of[lab_j]] = cell
-            S = self._block_tensor(leg, leg, cells, with_p=False)
-            eye = {(edge_of[lab], lab): np.eye(space.dim) for lab, space in zip(raw.summand_labels, raw.spaces)}
-            emb = self._block_tensor(env_leg, raw, eye, with_p=False)
-            result.append(dict(S=S, sector=sector, emb=emb, env_leg=env_leg, total=total))
-        return result
-
-    def _insert_Qh(self, B, x, y, p, sector, with_Qt, layers, walls):
-        n_qe = len(self._quasielectron_data)
-        diag = []
-        for g, k in enumerate(layers):
-            shift = (k - n_qe, (k - n_qe) * (self.q - 1), g) if with_Qt else (0, 0, 0)
-            diag.append(
-                self._calc_Qh(x, y, p, (sector - k) % self.q, with_Qt, walls, (self.q - 1) * (walls - k), shift)
-            )
-        grid = [[Qh if g == h else None for h in range(len(diag))] for g, Qh in enumerate(diag)]  # block diagonal
-        return lasy.compose(B, lasy.tensor_from_grid(grid, ['vL', 'vR']))
-
-    def _insert_Qe(self, site_index, sector, walls):
-        n_qe = len(self._quasielectron_data)
-        dQ = np.array([-1, -(self.q - 1), 0])
-        Bts = [functools.partial(self._calc_B, site_index, (sector - r) % self.q, True, walls) for r in range(n_qe + 1)]
-        for n, qe in enumerate(self._quasielectron_data):
-            new_Bts = []
-            for r in range(n_qe - n):
-
-                def Bt(shift, n=n, qe=qe, r=r, before=Bts[r], after=Bts[r + 1]):
-                    diag = []
-                    for g in range(2**n):
-                        k = n - bin(g).count('1')
-                        shift_L = shift + (n + 1 - k) * dQ + [0, 0, 2**n + g]
-                        shift_R = shift + (n - k) * dQ + [0, 0, g]
-                        sec = (sector - r - k) % self.q
-                        diag.append(
-                            self._calc_Qe(qe['x'], qe['y'], qe['p'], site_index, 1, sec, walls, shift_L, shift_R)
-                        )
-                    block_ll = [
-                        [E if g == h else None for h in range(2**n)] for g, E in enumerate(diag)
-                    ]  # block diagonal
-                    grid = [
-                        [after(shift), None],
-                        [lasy.tensor_from_grid(block_ll, ['vL', 'vR']), before(shift + dQ + [0, 0, 2**n])],
-                    ]
-                    return lasy.tensor_from_grid(grid, ['vL', 'vR'])
-
-                new_Bts.append(Bt)
-            Bts = new_Bts
-        return Bts[0](np.zeros(3, dtype=int))
-
-    def _virtual_leg(self, b, with_Qt, sector, walls=0):
-        blocks = []
-        spaces = []
-        for N in range(self._N_c - self._max_absN, self._N_c + self._max_absN + 1):
-            if (N + b) % self.q != sector % self.q:
-                continue
-            n = N - walls + (len(self._quasielectron_data) if with_Qt else 0)
-            if with_Qt:
-                Nts = range(self._Nt_c - self._max_absNt, self._Nt_c + self._max_absNt + 1)
-                new = [
-                    self._Block(N, P, Nt, Pt, 0)
-                    for Nt in Nts
-                    for P in range(self._max_absP + 1)
-                    for Pt in range(self._max_absPt + 1)
-                ]
-            else:
-                new = [self._Block(N, P) for P in range(self._max_absP + 1)]
-            for blk in new:
-                charge = [n, (n + b) % 2] if self._conserve_N else [(n + b) % 2]
-                if self._conserve_dipole:
-                    charge.insert(1, b * N + N * (N - 1) // 2 + self.q * blk.P)
-                dim = self._n_part[blk.P] * (self._n_part[blk.Pt] if with_Qt else 1)
-                spaces.append(lasy.ElementarySpace.from_basis(self._sym, [charge] * dim))
-            blocks += new
-        if not blocks:
-            raise ValueError(
-                f'Empty virtual leg at bond {b} (root {sector}): the cutoffs and the root '
-                'mask admit no state, so the MPS would come out identically zero.'
-            )
-        return lasy.DirectSumSpace.from_spaces(spaces, summand_labels=[blk.label for blk in blocks])
-
-    def _shifted_leg(self, leg, shift):
-        blocks = []
-        spaces = []
-        for label, space in zip(leg.summand_labels, leg.spaces):
-            blk = self._Block.from_label(label)
-            if blk.Nt is None:
-                blocks.append(blk._replace(N=blk.N + shift[0]))
-            else:
-                blocks.append(blk._replace(N=blk.N + shift[0], Nt=blk.Nt + shift[1], g=blk.g + shift[2]))
-            dc = [shift[0], shift[0] % 2] if self._conserve_N else [shift[0] % 2]
-            charge = self._sym.multiple_fusion(space.sector_decomposition[0], dc)
-            spaces.append(lasy.ElementarySpace.from_basis(self._sym, [charge] * space.dim))
-        return lasy.DirectSumSpace.from_spaces(spaces, summand_labels=[blk.label for blk in blocks])
-
-    def _block_tensor(self, vL, vR, cells, with_p=True, shift_L=(0, 0, 0), shift_R=(0, 0, 0), p_leg=None):
-        if p_leg is None:
-            p_leg = self._p_leg
-        if any(shift_L) or any(shift_R):
-            vL_shifted = self._shifted_leg(vL, shift_L)
-            vR_shifted = self._shifted_leg(vR, shift_R)
-            to_L = dict(zip(vL.summand_labels, vL_shifted.summand_labels))
-            to_R = dict(zip(vR.summand_labels, vR_shifted.summand_labels))
-            cells = {(to_L[a], to_R[b]): cell for (a, b), cell in cells.items()}
-            vL = vL_shifted
-            vR = vR_shifted
-        labels = ['vL', 'p', 'vR'] if with_p else ['vL', 'vR']
-        if not cells:
-            return lasy.SymmetricTensor.from_zero(
-                [vL, p_leg] if with_p else [vL], [vR], self._backend, labels=labels, dtype=lasy.Dtype.complex128
-            )
-        p_charges = np.asarray(p_leg.sectors_of_basis)
-        spaces_L = vL.spaces
-        spaces_R = vR.spaces
-        index_L = {label: i for i, label in enumerate(vL.summand_labels)}
-        index_R = {label: j for j, label in enumerate(vR.summand_labels)}
-        grid = [[None] * len(spaces_R) for _ in spaces_L]
-        for (label_L, label_R), cell in cells.items():
-            occupied = cell[0] if with_p else None
-            mat = cell[1] if with_p else cell
-            i = index_L[label_L]
-            j = index_R[label_R]
-            charge = spaces_L[i].sector_decomposition[0]
-            if occupied is not None:
-                charge = self._sym.multiple_fusion(charge, p_charges[int(occupied)])
-            if tuple(charge) != tuple(spaces_R[j].sector_decomposition[0]):
-                raise ValueError(f'block {label_L} -> {label_R} does not conserve the charges')
-            grid[i][j] = lasy.SymmetricTensor.from_sector_block_func(
-                lambda shape, coupled, mat=mat: mat.reshape(shape),
-                [spaces_L[i], p_leg] if with_p else [spaces_L[i]],
-                [spaces_R[j]],
-                self._backend,
-                labels=labels,
-                dtype=lasy.Dtype.complex128,
-            )
-        return lasy.tensor_from_grid(
-            grid,
-            ['vL', 'vR'],
-            stack_summands=[spaces_L, spaces_R],
-            stack_labels=[vL.summand_labels, vR.summand_labels],
+        charge_leg = lasy.ElementarySpace.from_defining_sectors(sym, [total_charge])
+        left = lasy.SymmetricTensor.from_dense_block(
+            self._edge_matrix(self.psi_left, raw_left, 'A'),
+            [self.psi_left.get_B(0).get_leg('vL')],
+            [leg_L],
+            psi.backend,
+            labels=['vL', 'vR'],
+            understood_braiding=True,
         )
+        right = lasy.SymmetricTensor.from_dense_block(
+            self._edge_matrix(self.psi_right, raw_right, 'B').T[:, :, None],
+            [leg_R],
+            [charge_leg, self.psi_right.get_B(0).get_leg('vL')],
+            psi.backend,
+            labels=['vL', 'vR', MPS_TOTAL_CHARGE_LABEL],
+            understood_braiding=True,
+        )
+        # from right to left: B^i R = R' Q   ->   B^i = Q,   R = R'/|R'|
+        # normalize on each site, because lasyten drops blocks with tiny norm when permuting legs
+        for i in reversed(range(L)):
+            B = lasy.planar_permute_legs(lasy.compose(Bs[i], right), codomain=['vL'])
+            right, B = lasy.lq(B, new_labels=['vR', 'vL'])
+            norm = lasy.norm(right)
+            if norm.to_numpy() < 1e-10:
+                raise ValueError('The state vanishes. Are there two quasielectrons in the same state?')
+            right = right / norm
+            Bs[i] = lasy.planar_permute_legs(B, codomain=['vL', 'p'])
+        Bs[0] = lasy.tensors.partial_compose(Bs[0], lasy.compose(left, right), 'vL')
+        if np.any(total_charge != sym.trivial_sector):
+            Bs[-1] = lasy.HiddenLegTensor(Bs[-1], [MPS_TOTAL_CHARGE_LABEL])
+        else:
+            Bs[-1] = lasy.squeeze_legs(Bs[-1], [MPS_TOTAL_CHARGE_LABEL])
+        legs = [B.get_leg('vL') for B in Bs] + [self.psi_right.get_B(0).get_leg('vL')]
+        SVs = [lasy.DiagonalTensor.from_eye(leg, psi.backend, ['vL', 'vR'], lasy.Dtype.float64) for leg in legs]
+        return MPS(self.sites, Bs, SVs, bc='segment', form=None, unit_cell_width=L)
+
+    @staticmethod
+    def _edge_matrix(psi, raw, form):
+        """Overlap of the Schmidt states of `psi` with the states on the virtual leg of `raw` at bond 0.
+
+        Both are the same infinite state, and `form` ``'A'`` (``'B'``) selects the states to the left (right).
+        """
+        Ns = [psi.get_B(i, form) for i in range(psi.L)]
+        Ms = [raw.get_B(i, None) for i in range(raw.L)]
+        TM = TransferMatrix.from_Ns_Ms(Ns, Ms, transpose=form == 'A')
+        # power iteration X -> T[X]/|T[X]|, converges fast because of the short correlation length
+        # form 'A': T[X] = sum_p (A^p)^dagger X M^p,   form 'B': T[X] = sum_p (B^p)^* X (M^p)^T
+        X = TM.initial_guess()
+        err = 1.0
+        while err > 1e-14:
+            X0, X = X, TM.matvec(X)
+            X = X / lasy.norm(X)
+            err = lasy.norm(X - X0).to_numpy()
+        X = X.to_numpy(understood_braiding=True)
+        X[psi.get_SL(0).diagonal_as_numpy() < 1e-8] = 0  # 'A' form amplifies rounding errors by 1 / S
+        return X
