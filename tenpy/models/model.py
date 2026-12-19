@@ -10,6 +10,7 @@ TODO elaborate on the system of couplings
 """
 # Copyright (C) TeNPy Developers, Apache license
 
+import copy
 import inspect
 import itertools
 import logging
@@ -71,6 +72,32 @@ class EvolutionModel(metaclass=ABCMeta):
 
     def test_sanity(self):
         self.lattice.test_sanity()
+
+    def copy(self):
+        """Shallow copy of `self`."""
+        cp = copy.copy(self)
+        if hasattr(self, '_rng'):
+            cp._rng = copy.deepcopy(self._rng)
+        return cp
+
+    def extract_segment(self, first=0, last=None, enlarge=None):
+        """Return a (shallow) copy with extracted segment of MPS.
+
+        Parameters
+        ----------
+        first, last, enlarge : int
+            See :meth:`~tenpy.models.lattice.Lattice.extract_segment`.
+
+        Returns
+        -------
+        cp : :class:`EvolutionModel`
+            A shallow copy of `self` with the lattice (and Hamiltonian) extracted for the segment.
+
+        """
+        cp = self.copy()
+        cp.lattice = self.lattice.extract_segment(first, last, enlarge)
+        cp.bc_MPS = cp.lattice.bc_MPS
+        return cp
 
     def get_extra_default_measurements(self):
         """Extra default measurements for simulations involving this model.
@@ -206,6 +233,25 @@ class HamiltonianModel(EvolutionModel, metaclass=ABCMeta):
         # TODO read approximation from params?
         return self.get_H_MPO().make_U(dt, approximation='II')
 
+    def extract_segment(self, *args, **kwargs):
+        cp = super().extract_segment(*args, **kwargs)
+        first, last = cp.lattice.segment_first_last
+        H_MPO = self.get_H_MPO()
+        cp._H_MPO = H_MPO.extract_segment(first, last)
+        cp._H_bond = None
+        try:
+            H_bond = self.get_H_bond()
+        except ValueError, NotImplementedError:
+            return cp  # not nearest-neighbor, so `cp.get_H_bond()` raises as well
+        cp._H_bond = []
+        for i in range(first, last + 1):
+            num_unit_cells, i0 = divmod(i, len(H_bond))
+            h = H_bond[i0]
+            if h is not None:
+                h = H_MPO.shift_Tensor_unit_cells(h, num_unit_cells)
+            cp._H_bond.append(h)
+        return cp
+
 
 class HamiltonianMPOModel(HamiltonianModel):
     """A model where the Hamiltonian is defined directly in terms of an MPO.
@@ -317,6 +363,7 @@ class CouplingModel(HamiltonianModel):
         self.couplings: dict[str, lasy.Coupling] = {}
         self.coupling_hc_map: dict[str, str] = {}
         self.coupling_permute: dict[str, CouplingPermuteSpec] = {}
+        self._relative_couplings: dict[tuple, lasy.Coupling] = {}
 
         HamiltonianModel.__init__(self, lattice=lattice)
 
@@ -414,9 +461,45 @@ class CouplingModel(HamiltonianModel):
             raise ValueError(f'Unknown coupling name {coupling_name}') from None
         if len(idcs) != coupling.num_sites:
             raise ValueError(f'Mismatch: got {len(idcs)} idcs for a {coupling.num_sites} coupling')
-        for s, W in zip(sites, coupling.factorization):
-            if s.leg != W.get_leg('p'):
+        coupling = self.get_coupling(coupling_name, idcs)
+        for i, s, W in zip(idcs, sites, coupling.factorization):
+            dx_0 = i // len(mps_sites) * self.lattice.mps_unit_cell_width
+            if s.leg.shift_sectors([dx_0]) != W.get_leg('p'):
                 raise ValueError('Incompatible leg for the given site')
+
+    def get_coupling(self, coupling_name: str, idcs: Sequence[int]) -> lasy.Coupling:
+        """The coupling `coupling_name` acting on the MPS sites `idcs`.
+
+        For a symmetry with non-trivial shift (e.g. ``conserve='dipole'``), the coupling is rebuilt
+        once for each relative geometry of the `idcs` and then shifted with
+        :meth:`~lasyten.Coupling.shifted`, such that it acts on the
+        :meth:`~tenpy.models.lattice.Lattice.mps_sites`.
+        """
+        coupling = self.couplings[coupling_name]
+        if self.lattice.symmetry.trivial_shift:
+            return coupling
+        lat_idcs = self.lattice.mps2lat_idx(np.asarray(idcs))
+        x0 = [int(x) for x in lat_idcs[0, :-1]]
+        rel_idcs = [(tuple(int(x) - x0_ for x, x0_ in zip(idx[:-1], x0)), int(idx[-1])) for idx in lat_idcs]
+        key = (coupling_name, tuple(rel_idcs))
+        relative = self._relative_couplings.get(key)
+        if relative is None:
+            sites = [self.lattice.unit_cell[u].shifted(list(dx)) for dx, u in rel_idcs]
+            try:
+                relative = lasy.Coupling.from_dense_block(
+                    coupling.to_numpy(understood_braiding=True),
+                    sites,
+                    name=coupling_name,
+                    dtype=coupling.factorization[0].dtype,
+                    understood_braiding=True,
+                )
+            except ValueError as e:
+                raise ValueError(
+                    f'Coupling {coupling_name!r} on the MPS sites {[int(i) for i in idcs]} '
+                    f'does not conserve {self.lattice.symmetry!r}'
+                ) from e
+            self._relative_couplings[key] = relative
+        return relative.shifted(x0)
 
     def invalidate_caches(self):
         self._H_MPO = None
@@ -448,7 +531,9 @@ class CouplingModel(HamiltonianModel):
             sites = self.lattice.mps_sites()
             ot, ct, mct, edt = self.get_nonzero_terms()
             H_bond = ct.to_nn_bond_tensors(sites, self)
-            ot.add_to_nn_bond_tensors(H_bond, sites, finite=self.finite)
+            ot.add_to_nn_bond_tensors(
+                H_bond, sites, finite=self.finite, unit_cell_width=self.lattice.mps_unit_cell_width
+            )
             if not mct.is_empty:
                 raise ValueError('multi_coupling_terms must be empty')
             if not edt.is_empty:
@@ -1151,6 +1236,11 @@ class ModelBuilder(CouplingModel):
             warnings.warn(msg, UserWarning, 2)
         super().invalidate_caches()
 
+    def extract_segment(self, *args, **kwargs):
+        cp = super().extract_segment(*args, **kwargs)
+        cp.H_MPO = cp.get_H_MPO()
+        return cp
+
     def init_backend(self, model_params: Config) -> lasy.TensorBackend:
         symmetry_backend = model_params.get('symmetry_backend', None)
         block_backend = model_params.get('block_backend', None)  # let lasy.get_backend handle what the default is
@@ -1353,9 +1443,6 @@ def calc_H_bond_from_MPO(H_MPO: MPO, tol_zero: float = 1e-15) -> list[lasy.Symme
     ValueError : if the Hamiltonian contains longer-range terms.
 
     """
-    if not H_MPO.symmetry.trivial_shift:
-        raise NotImplementedError  # will need to shift tensors around
-
     H_onsite = []
     B_list = []
     C_list = []
@@ -1378,9 +1465,12 @@ def calc_H_bond_from_MPO(H_MPO: MPO, tol_zero: float = 1e-15) -> list[lasy.Symme
             H_bond.append(None)
             continue
         i = (j - 1) % H_MPO.L
+        C_i, H_onsite_i, Id_i = C_list[i], H_onsite[i], Id_list[i]
+        if j == 0:
+            C_i, H_onsite_i, Id_i = [H_MPO.shift_Tensor_unit_cells(T, -1) for T in (C_i, H_onsite_i, Id_i)]
         # two-body coupling is C_i @ B_j
         h = lasy.planar_contraction(
-            lasy.squeeze_legs(C_list[i], 'wL'),
+            lasy.squeeze_legs(C_i, 'wL'),
             lasy.squeeze_legs(B_list[j], 'wR'),
             'wR',
             'wL',
@@ -1393,10 +1483,10 @@ def calc_H_bond_from_MPO(H_MPO: MPO, tol_zero: float = 1e-15) -> list[lasy.Symme
         strength_i = 1 if H_MPO.finite and i == 0 else 0.5
         strength_j = 1 if H_MPO.finite and j == H_MPO.L - 1 else 0.5
         h += strength_i * lasy.outer(
-            H_onsite[i], Id_list[j], relabel1={'p': 'p0', 'p*': 'p0*'}, relabel2={'p': 'p1', 'p*': 'p1*'}
+            H_onsite_i, Id_list[j], relabel1={'p': 'p0', 'p*': 'p0*'}, relabel2={'p': 'p1', 'p*': 'p1*'}
         )
         h += strength_j * lasy.outer(
-            Id_list[i], H_onsite[j], relabel1={'p': 'p0', 'p*': 'p0*'}, relabel2={'p': 'p1', 'p*': 'p1*'}
+            Id_i, H_onsite[j], relabel1={'p': 'p0', 'p*': 'p0*'}, relabel2={'p': 'p1', 'p*': 'p1*'}
         )
         H_bond.append(h)
 

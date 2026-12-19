@@ -510,6 +510,7 @@ class OnsiteTerms(Terms):
         H_bond: list[lasy.SymmetricTensor | None],
         sites: list[lasy.Site],
         finite: bool,
+        unit_cell_width: int,
         distribute: tuple[float, float] = (0.5, 0.5),
     ):
         """Add the represented terms to nearest-neighbor bond tensors, in-place.
@@ -525,6 +526,8 @@ class OnsiteTerms(Terms):
         sites : list of :class:`lasyten.Site`
             Defines the local Hilbert space for each site.
             Used to translate the operator names into tensors.
+        unit_cell_width : int
+            See :attr:`~tenpy.models.lattice.Lattice.mps_unit_cell_width`.
         distribute : (float, float)
             How to split the onsite terms (in the bulk) into the bond terms to the left
             (``distribute[0]``) and right (``distribute[1]``).
@@ -550,8 +553,11 @@ class OnsiteTerms(Terms):
                 dist_L, dist_R = distribute
             if dist_L != 0.0:
                 i = (j - 1) % self.L
+                Id_i = sites[i].get_op('Id').as_SymmetricTensor()
+                if j == 0:
+                    Id_i = lasy.shift_sectors(Id_i, [-unit_cell_width])
                 h = lasy.outer(
-                    sites[i].get_op('Id').as_SymmetricTensor(),
+                    Id_i,
                     H_j.as_SymmetricTensor(),
                     relabel1={'p': 'p0', 'p*': 'p0*'},
                     relabel2={'p': 'p1', 'p*': 'p1*'},
@@ -559,8 +565,11 @@ class OnsiteTerms(Terms):
                 H_bond[j] = add_with_None_0(H_bond[j], dist_L * h)
             if dist_R != 0.0:
                 k = (j + 1) % self.L
+                H_j = H_j.as_SymmetricTensor()
+                if k == 0:
+                    H_j = lasy.shift_sectors(H_j, [-unit_cell_width])
                 h = lasy.outer(
-                    H_j.as_SymmetricTensor(),
+                    H_j,
                     sites[k].get_op('Id').as_SymmetricTensor(),
                     relabel1={'p': 'p0', 'p*': 'p0*'},
                     relabel2={'p': 'p1', 'p*': 'p1*'},
@@ -775,7 +784,7 @@ class CouplingTerms(Terms):
         assert self.L == graph.L
         # structure of coupling terms:
         for strength, (i, j), coupling_name in self:
-            elementary_couplings = model.couplings[coupling_name].elementary_decomposition()
+            elementary_couplings = model.get_coupling(coupling_name, [i, j]).elementary_decomposition()
             for n, c in enumerate(elementary_couplings):
                 label = f'{coupling_name}#{n}#{int(i)}_{int(j)}'  # some (probably) unique label
                 graph.add_elementary_two_site_coupling(i, j, coupling=c, strength=strength, label=label)
@@ -814,9 +823,8 @@ class CouplingTerms(Terms):
         for strength, (i, j), coupling_name in self:
             if j != i + 1:
                 raise ValueError('not nearest neighbor')
-            if not sites[i].symmetry.trivial_shift:
-                raise NotImplementedError
-            h = model.couplings[coupling_name].to_tensor()
+            num_unit_cells = j // L  # for infinite systems, H_bond[0] acts on sites (-1, 0)
+            h = model.get_coupling(coupling_name, [i - num_unit_cells * L, j - num_unit_cells * L]).to_tensor()
             H_bond[j % self.L] = add_with_None_0(H_bond[j % self.L], strength * h)
         assert all(h is None or h.labels.are('p0', 'p1', 'p1*', 'p0*', planar=True) for h in H_bond)
         return H_bond
@@ -900,7 +908,7 @@ class CouplingTerms(Terms):
             assert 0 <= i < L
             if not i < j:
                 raise ValueError('wrong order of indices in coupling terms')
-            model.test_coupling(name, [i, j % L])
+            model.test_coupling(name, [i, j])
         return
 
 
@@ -977,7 +985,7 @@ class MultiCouplingTerms(Terms):
 
     def add_to_graph(self, graph: MPOGraph, model: CouplingModel):
         for strength, ijkl, name in self:
-            elementary_couplings = model.couplings[name].elementary_decomposition()
+            elementary_couplings = model.get_coupling(name, ijkl).elementary_decomposition()
             for n, c in enumerate(elementary_couplings):
                 label = f'{name}#{n}#{"_".join(map(str, ijkl))}'  # some (probably) unique label
                 graph.add_elementary_multi_coupling(ijkl, c, strength, label)
@@ -1229,6 +1237,8 @@ class ExponentiallyDecayingTerms(Terms):
             overbraid = True  # it doesnt matter
         else:
             raise NotImplementedError  # TODO how do we specify??
+        if not model.symmetry.trivial_shift and not self.is_empty:
+            raise NotImplementedError('Exponentially decaying couplings with shift symmetry')
 
         assert self.L == graph.L
         finite = graph.bc == 'finite'

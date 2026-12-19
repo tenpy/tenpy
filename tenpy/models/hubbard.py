@@ -306,8 +306,6 @@ class DipolarBoseHubbardChain(ModelBuilder):
         if conserve == 'best':
             conserve = 'dipole'
             self.logger.info('%s: set conserve to %s', self.name, conserve)
-        if conserve == 'dipole':
-            raise NotImplementedError('shift-symmetry')
         self.conserve = conserve
         bc_MPS = model_params.get('bc_MPS', 'finite')
         bc = 'periodic' if bc_MPS in ['infinite', 'segment'] else 'open'
@@ -321,6 +319,7 @@ class DipolarBoseHubbardChain(ModelBuilder):
         Bd_B = lasy.models.hopping([site, site], t_left=1, t_right=0).to_tensor()
         B_Bd = Bd_B.hc
         h3 = lasy.planar_contraction(Bd_B, B_Bd, 'p1', 'p0*', relabel2={'p0': 'p1', 'p1': 'p2', 'p1*': 'p2*'})
+        h3 = lasy.permute_legs(h3, codomain=['p0', 'p1', 'p2'], domain=['p0*', 'p1*', 'p2*'])
         h4 = lasy.outer(Bd_B, B_Bd, relabel2={'p0': 'p2', 'p0*': 'p2*', 'p1': 'p3', 'p1*': 'p3*'})
         self.define_coupling(
             lasy.Coupling.from_tensor(h3, [site, site, site], name='Bd.BB.Bd'), hc='B.BdBd.B', permute=None

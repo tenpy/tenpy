@@ -27,6 +27,7 @@ from lasyten.tensors import HermitianNumpyArrayLinearOperator, slice_leg
 from lasyten.tensors import eigh as lasyten_eigh
 
 from ..models.model import CouplingModel, HamiltonianModel
+from ..networks.mpo import MPO
 from ..networks.mps import MPS
 
 __all__ = ['ExactDiag', 'get_full_wavefunction', 'get_numpy_Hamiltonian', 'get_scipy_sparse_Hamiltonian']
@@ -160,28 +161,23 @@ class ExactDiag:
     def from_infinite_model(cls, model, first=0, last=None, enlarge=None, **kwargs):
         """Initialize by extracting a finite segment from a ``bc_MPS=infinite'`` model.
 
-        This method calls :meth:`~tenpy.models.model.Model.extract_segment` on the model and sets
-        the boundary conditions to 'finite'. For the ExactDiag, this little hack is equivalent
+        This method calls :meth:`~tenpy.models.model.HamiltonianModel.extract_segment` on the model
+        and projects the outer legs of the MPO onto ``'IdL'`` and ``'IdR'``. This is equivalent
         to extracting all the coupling terms fitting within the segment specified by
-        `first`, `last` and `None`, and generating a finite MPOModel from it.
-
-        Note that it drops the `H_bond` if existent, since :meth:`build_full_H_from_bonds` would
-        not include the correct, full onsite-terms at the boundaries if just drop the H_bond going
-        outside the segment. Hence you can only use the :meth:`build_full_H_from_mpo` method
-        when initializing the ExactDiag with this method.
+        `first`, `last` and `enlarge`, and generating a finite MPO from it.
 
         Parameters
         ----------
-        model : :class:`tenpy.models.model.Model`
+        model : :class:`tenpy.models.model.HamiltonianModel`
             Model with infinite bc and MPO.
 
         """
-        model_segment = model.extract_segment(first, last, enlarge)
-        model_segment.lattice.bc_MPS = 'finite'
-        model_segment.H_MPO.bc = 'finite'
-        if hasattr(model_segment, 'H_bond'):
-            del model_segment.H_bond  # invalid since it wouldn't terminate onsite terms correctly
-        return cls.from_model(model_segment, **kwargs)
+        H = model.extract_segment(first, last, enlarge).get_H_MPO()
+        Ws = H._W[:]
+        Ws[0] = lasy.tensor_subgrid(Ws[0], ['IdL'], Ws[0].get_leg('wR').summand_labels, 'wL', 'wR')
+        Ws[-1] = lasy.tensor_subgrid(Ws[-1], Ws[-1].get_leg('wL').summand_labels, ['IdR'], 'wL', 'wR')
+        H_finite = MPO(H.sites, Ws, 'finite', H.max_range, H.explicit_plus_hc, H.unit_cell_width)
+        return cls.from_H_mpo(H_finite, **kwargs)
 
     @classmethod
     def from_H_mpo(cls, H_MPO, *args, **kwargs):

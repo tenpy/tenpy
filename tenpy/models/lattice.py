@@ -27,7 +27,6 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.spatial import ConvexHull, Voronoi
 
-# from ..linalg.charges import DipolarChargeInfo
 from ..networks.mps import MPS  # only to check boundary conditions
 from ..tools import find_subclass, get_close, inverse_permutation, to_array, to_iterable
 
@@ -240,10 +239,28 @@ class Lattice:
         assert self.bc.dtype == bool
         assert all(s.backend == self.backend for s in self.unit_cell)
         assert all(s.symmetry == self.symmetry for s in self.unit_cell)
-        # TODO for dipolar symmetries, make sure the symmetry is compatible with self.dims
-        #    if isinstance(chinfo, DipolarChargeInfo):
-        #        for dim in chinfo._dipole_dims:
-        #            assert 0 <= dim < self.dim
+        for n, factor in enumerate(self.symmetry.factors):
+            if not isinstance(factor, lasy.symmetries.DipolarAbelianGroup):
+                continue
+            assert 0 <= factor.dipole_dim < self.dim
+            # with periodic bc, the dipole moment is only conserved modulo L_pbc * e,
+            # where e is the GCD of the charge values
+            q_col = self.symmetry.sector_slices[n]
+            charges = [np.asarray(site.leg.sector_decomposition)[:, q_col] for site in self.unit_cell]
+            e = np.gcd.reduce(np.concatenate([[factor.N_q], *charges]))
+            for d in range(self.dim):
+                if self.bc[d] != bc_choices['periodic']:
+                    continue
+                if d == 0 and self.bc_MPS != 'finite':
+                    continue  # the charges are shifted between MPS unit cells
+                L_pbc = self.Ls[d] if d == factor.dipole_dim else 0
+                if factor.dipole_dim == 0 and d > 0 and self.bc_shift is not None:
+                    L_pbc += self.bc_shift[d - 1]  # going around direction d moves along x
+                if L_pbc * e != 0 and (factor.N_p == 0 or (L_pbc * e) % factor.N_p != 0):
+                    raise ValueError(
+                        f'{factor!r} is incompatible with the periodic boundary conditions along '
+                        f'direction {d}: dipole_mod needs to divide {L_pbc * e}'
+                    )
         if self.basis.shape[0] != self.dim:
             raise ValueError('Need one basis vector for each direction!')
         if self.unit_cell_positions.shape[0] != len(self.unit_cell):
@@ -717,16 +734,16 @@ class Lattice:
         Equivalent to ``[self.site(i) for i in range(self.N_sites)]``.
 
         This should be used for `sites` of 1D tensor networks (MPS, MPO,...).
+        For symmetries with a non-trivial shift (e.g. ``conserve='dipole'``), the site at
+        lattice position ``x`` is ``site.shifted(x)``, see :meth:`~lasyten.Site.shifted`.
         """
         if self._mps_sites_cache is None:
+            trivial_shift = self.symmetry.trivial_shift
             self._mps_sites_cache = []
             for lat_indx in self.order[:, :]:
                 site = self.unit_cell[lat_indx[-1]]
-                dx = np.copy(lat_indx)
-                dx[-1] = 0
-                # if isinstance(site, Site) and not site.leg.chinfo.trivial_shift:  # it can be None
-                #    leg = site.leg.apply_charge_mapping(site.leg.chinfo.shift_charges, func_kwargs=dict(dx=dx))
-                #    site = copy.copy(site).change_charge(leg)
+                if not trivial_shift:
+                    site = site.shifted([int(x) for x in lat_indx[:-1]])
                 self._mps_sites_cache.append(site)
         return self._mps_sites_cache[:]
 
