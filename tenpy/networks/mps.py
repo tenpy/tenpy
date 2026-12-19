@@ -3381,7 +3381,8 @@ class MPS(BaseMPSExpectationValue):
                 codomain = lasy.TensorProduct([left_leg, sites[i].leg], sym)
             domain = lasy.TensorProduct([virtual_spaces[i + 1]], sym)
             B = lasy.SymmetricTensor.from_random_uniform(codomain, domain, backend, labels, dtype=dtype, device=device)
-            B, _ = lasy.qr(B, new_labels=['vR', 'vL'])
+            if bc != 'infinite' or i < L - 1:  # keep the leg which closes the unit cell
+                B, _ = lasy.qr(B, new_labels=['vR', 'vL'])
             if B.labels.has(MPS_TOTAL_CHARGE_LABEL):
                 B = lasy.move_leg(B, MPS_TOTAL_CHARGE_LABEL, domain_pos=0, bend_right=False)
                 B = lasy.HiddenLegTensor(B, [MPS_TOTAL_CHARGE_LABEL])
