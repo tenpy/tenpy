@@ -11,9 +11,8 @@ orbitals; orbital ``n`` has its guiding centre at :math:`y_n = n \kappa l_B^2` w
 Ported from the tenpy v1 ``FQHModel`` / ``ScaledFermionSite`` / ``LaughlinStateBuilder``.
 
 .. note ::
-    The v1 model offered ``conserve='dipole'`` (momentum / centre-of-mass conservation through
-    ``DipolarChargeInfo``). :mod:`lasyten` has no dipolar symmetry yet, so only ``'N'`` and
-    ``'parity'`` are available.
+    ``conserve='dipole'`` (momentum / centre-of-mass conservation) needs
+    ``symmetry_backend='abelian'``, and is not available for states with quasiparticles.
 """
 
 # Copyright (C) TeNPy Developers, Apache license
@@ -35,7 +34,7 @@ __all__ = ['scaled_fermion_site', 'FQHModel', 'FQHChain', 'LaughlinStateBuilder'
 
 def scaled_fermion_site(
     q: int,
-    conserve: Literal['N', 'parity'] = 'N',
+    conserve: Literal['dipole', 'N', 'parity'] = 'N',
     background_charge: int = 1,
     backend: lasy.TensorBackend | None = None,
 ) -> lasy.Site:
@@ -49,7 +48,8 @@ def scaled_fermion_site(
     ----------
     q : int
         Denominator of the filling fraction :math:`\nu = 1/q`.
-    conserve : ``'N'`` | ``'parity'``
+    conserve : ``'dipole'`` | ``'N'`` | ``'parity'``
+        ``'dipole'`` conserves the dipole moment of the rescaled charge in addition to ``'N'``.
         ``'N'`` conserves the rescaled particle number :math:`q n - \mathtt{background\_charge}`
         and the fermion parity. ``'parity'`` conserves the fermion parity only and does not
         rescale anything.
@@ -70,6 +70,11 @@ def scaled_fermion_site(
     sym = ref.leg.symmetry
     if conserve == 'N':
         leg = lasy.ElementarySpace.from_basis(sym, [[-background_charge, 0], [q - background_charge, 1]])
+    elif conserve == 'dipole':
+        # the offset q * (q - 1) / 2 of the occupied state fits to the legs of the LaughlinStateBuilder
+        leg = lasy.ElementarySpace.from_basis(
+            sym, [[-background_charge, 0, 0], [q - background_charge, q * (q - 1) // 2, 1]]
+        )
     elif conserve == 'parity':
         leg = ref.leg
     else:
@@ -103,9 +108,9 @@ class FQHModel(ModelBuilder):
     .. cfg:config :: FQHModel
         :include: ModelBuilder
 
-        conserve : 'best' | 'N' | 'parity'
+        conserve : 'best' | 'dipole' | 'N' | 'parity'
             ``'best'`` and ``'N'`` conserve the rescaled particle number, see
-            :func:`scaled_fermion_site`. ``'dipole'`` from tenpy v1 is not yet supported.
+            :func:`scaled_fermion_site`. ``'dipole'`` needs ``symmetry_backend='abelian'``.
         q : int
             Odd denominator of the filling fraction :math:`\nu = 1/q`. The number of MPS sites
             must be a multiple of `q`.
@@ -132,8 +137,6 @@ class FQHModel(ModelBuilder):
         if conserve == 'best':
             conserve = 'N'
             self.logger.info('%s: set conserve to %s', self.name, conserve)
-        if conserve == 'dipole':
-            raise NotImplementedError('lasyten has no dipolar (momentum) symmetry yet; use "N".')
         self._check_fermion_conserve(conserve)
         self.conserve = conserve
         return scaled_fermion_site(q, conserve=conserve, background_charge=1, backend=self.backend)
@@ -194,6 +197,9 @@ class FQHModel(ModelBuilder):
             d_max = min(d_max, psi.L - 1)
         G = np.zeros((psi.L, d_max + 1), dtype=complex)
         G[:, 0] = np.real(psi.expectation_value('N'))
+        if not psi.symmetry.trivial_shift:
+            results[results_key] = G  # hopping changes the dipole moment
+            return
         hopping = lasy.models.hopping([psi.sites[0], psi.sites[0]], t_left=1, t_right=0)  # c^dagger_0 c_1
         for d in range(1, d_max + 1):
             m = np.arange(psi.L - d) if psi.finite else np.arange(psi.L)
@@ -268,6 +274,7 @@ class LaughlinStateBuilder(InitialStateBuilder):
         self._p_leg = self.sites[0].leg
         self._sym = self._p_leg.symmetry
         self._conserve_N = self._sym.num_factors == 2
+        self._conserve_dipole = not self._sym.trivial_shift
         self._backend = getattr(self.sites[0], 'backend', None)
         self.kappa = 2 * np.pi / self.Lx
         self.Q0 = 0
@@ -293,6 +300,9 @@ class LaughlinStateBuilder(InitialStateBuilder):
         has_qe = n_qe > 0
         has_qh = n_qh > 0
         has_qp = has_qe or has_qh
+
+        if self._conserve_dipole and (has_qp or self.bc != 'infinite'):
+            raise NotImplementedError("conserve='dipole' needs infinite bc without quasiparticles.")
 
         self._max_absP = self.options.get('|P|', None)
         self._max_absN = self.options.get('|N|', None)
@@ -598,7 +608,8 @@ class LaughlinStateBuilder(InitialStateBuilder):
                 A = self._A[slice(*self._p_charge_sectors[blk.P]), slice(*self._p_charge_sectors[right.P])]
                 mat = self._U(right.P, right.N, Pt, Nt) * np.kron(A, np.eye(self._n_part[Pt]))
                 cells[label, right.label] = (True, mat)
-        return self._block_tensor(vL, vR, cells, shift_L=shift, shift_R=shift)
+        p_leg = self.sites[bond_index % self.Ly].leg
+        return self._block_tensor(vL, vR, cells, shift_L=shift, shift_R=shift, p_leg=p_leg)
 
     def _calc_Qh(self, x, y, p, sector, with_Qt, walls, Nt_rel=0, shift=(0, 0, 0)):
         bond = int(y)
@@ -805,8 +816,10 @@ class LaughlinStateBuilder(InitialStateBuilder):
                 ]
             else:
                 new = [self._Block(N, P) for P in range(self._max_absP + 1)]
-            charge = [n, (n + b) % 2] if self._conserve_N else [(n + b) % 2]
             for blk in new:
+                charge = [n, (n + b) % 2] if self._conserve_N else [(n + b) % 2]
+                if self._conserve_dipole:
+                    charge.insert(1, b * N + N * (N - 1) // 2 + self.q * blk.P)
                 dim = self._n_part[blk.P] * (self._n_part[blk.Pt] if with_Qt else 1)
                 spaces.append(lasy.ElementarySpace.from_basis(self._sym, [charge] * dim))
             blocks += new
@@ -831,7 +844,9 @@ class LaughlinStateBuilder(InitialStateBuilder):
             spaces.append(lasy.ElementarySpace.from_basis(self._sym, [charge] * space.dim))
         return lasy.DirectSumSpace.from_spaces(spaces, summand_labels=[blk.label for blk in blocks])
 
-    def _block_tensor(self, vL, vR, cells, with_p=True, shift_L=(0, 0, 0), shift_R=(0, 0, 0)):
+    def _block_tensor(self, vL, vR, cells, with_p=True, shift_L=(0, 0, 0), shift_R=(0, 0, 0), p_leg=None):
+        if p_leg is None:
+            p_leg = self._p_leg
         if any(shift_L) or any(shift_R):
             vL_shifted = self._shifted_leg(vL, shift_L)
             vR_shifted = self._shifted_leg(vR, shift_R)
@@ -843,9 +858,9 @@ class LaughlinStateBuilder(InitialStateBuilder):
         labels = ['vL', 'p', 'vR'] if with_p else ['vL', 'vR']
         if not cells:
             return lasy.SymmetricTensor.from_zero(
-                [vL, self._p_leg] if with_p else [vL], [vR], self._backend, labels=labels, dtype=lasy.Dtype.complex128
+                [vL, p_leg] if with_p else [vL], [vR], self._backend, labels=labels, dtype=lasy.Dtype.complex128
             )
-        p_charges = np.asarray(self._p_leg.sectors_of_basis)
+        p_charges = np.asarray(p_leg.sectors_of_basis)
         spaces_L = vL.spaces
         spaces_R = vR.spaces
         index_L = {label: i for i, label in enumerate(vL.summand_labels)}
@@ -862,8 +877,8 @@ class LaughlinStateBuilder(InitialStateBuilder):
             if tuple(charge) != tuple(spaces_R[j].sector_decomposition[0]):
                 raise ValueError(f'block {label_L} -> {label_R} does not conserve the charges')
             grid[i][j] = lasy.SymmetricTensor.from_sector_block_func(
-                lambda shape, coupled, mat=mat: mat,
-                [spaces_L[i], self._p_leg] if with_p else [spaces_L[i]],
+                lambda shape, coupled, mat=mat: mat.reshape(shape),
+                [spaces_L[i], p_leg] if with_p else [spaces_L[i]],
                 [spaces_R[j]],
                 self._backend,
                 labels=labels,
