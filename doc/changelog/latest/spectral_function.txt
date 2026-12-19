@@ -1,0 +1,4 @@
+- Fix a bug :func:`~tenpy.tools.spectral_function_tools.spectral_function` and its Fourier transforms
+  to respect the specified time and space axes, including for two-dimensional lattices.
+  Non-default values ``axis_time != 0`` or ``axis_space != 1`` silently produced wrong results
+  before. Also improved documentation.

@@ -47,35 +47,62 @@ def spectral_function(
 
     Parameters
     ----------
-    time_dep_corr : np.ndarray
-        Time dependent correlation :math`C(t, r)`
+    time_dep_corr : 2D array-like
+        Time dependent correlation :math`C(t, r)`.
+        Must be 2D, is given in terms of MPS site indices ``i``,
+        such that :math:`C(n * dt, x_i)` is given by ``time_dep_corr[n, i]``
+        (or ``time_dep_corr[i, n]`` for non-default `axis_time` and `axis_space`).
     lat : :class:`~tenpy.models.lattice.Lattice`
-        instance of a lattice
+        The lattice used to translate MPS indices to spatial positions and to reduce
+        the BZ.
     dt : float
         time-step discretization of the ``t_dep_correlation``
     gaussian_window : bool
         boolean flag to apply gaussian windowing
     sigma : float
-        standard-deviation used for the gaussian window
+        Only used if `gaussian_window`. Standard-deviation used for the gaussian window
     linear_predict : bool
         boolean flag to apply linear prediction
     rel_prediction_time : float
-        relative time to predict, defaults to 1
+        Only used if `linear_predict`. relative time to predict, defaults to 1
     rel_num_points : float
-        relative percentage of last points to base linear prediction on
-    truncation_mode : str
-        truncation_mode of :func:`~tenpy.tools.prediction.get_alpha_and_c`
+        Only used if `linear_predict`. relative percentage of last points to base linear prediction on
+    truncation_mode : {'cutoff', 'renormalize', 'conjugate'}
+        Only used if `linear_predict`. Truncation mode for linear prediction,
+        see :func:`~tenpy.tools.prediction.get_alpha_and_c`
     rel_split : float
-        percentage of the data to be discarded during training
-    axis_time :
-        time axis (default 0)
-    axis_space :
-        axis of mps tensors (default 1)
+        Only used if `linear_predict`. percentage of the data to be discarded during linear-prediction training
+    axis_time : int
+        Which axis of `time_dep_corr` encodes time (default 0).
+        Note that this does *not* affect output axis order.
+    axis_space : int
+        Which axis of `time_dep_corr` encodes space (default 1).
+        Note that this does *not* affect output axis order.
 
     Returns
     -------
-    dict:
-        dictionary of keys for `k`, `k_reduced`, `w` and for the spectral function `S`
+    result : dict
+        A dictionary with the following entries:
+
+        ==============  ==============================================================================
+        Key             Description
+        ==============  ==============================================================================
+        ``k``           For 1D lattices, a list of wavenumbers ``kx = k[m]``.
+                        For 2D lattices, a grid of wavevectors ``kx, ky = k[mx, my, :]``, where the
+                        first two axes go over the FFT grid (and are also axes of ``S``) and the last
+                        axis contains the components of each wavevector.
+        ``k_reduced``   Each of the ``k`` vectors, reduced to the first Brillouin zone.
+                        ``k_reduced[mx, my, :]`` is an equivalent reciprocal vector to ``k[mx, my, :]``.
+        ``w``           The frequencies for which the spectral function was computed.
+        ``S``           The spectral function. Axis order is independent of ``axis_time`` and
+                        ``axis_space``. For 1D lattices, a 2D array where ``S[n, m]`` is
+                        :math:`S(\omega, k_x)` at frequency ``omega = w[n]`` and wavevector
+                        ``k_x = k[m]``. For 2D lattices, a 3D array where ``S[n, mx, my]`` is
+                        :math:`S(\omega, \vec{k})` at frequency ``omega = w[n]`` and wavevector
+                        ``k_vec = [kx, ky] = k[mx, my, :]``. For lattices with multiple sites
+                        per unit cell, an additional final axis indexes the separate
+                        contributions from the unit-cell sites.
+        ==============  ==============================================================================
 
     Notes
     -----
@@ -86,9 +113,23 @@ def spectral_function(
         S(w, \mathbf{k}) = \int dt e^{-iwt} \int d\mathbf{r} e^{i \mathbf{k} \mathbf{r} C(t, \mathbf{r})
 
     """
-    # first we fourier transform in space C(r, t) -> C(k, t)
+    time_dep_corr = np.array(time_dep_corr)
+    # time_dep_corr : C[t, r]  OR  C[r, t] depending on axis_space, axis_time
+
+    if time_dep_corr.ndim != 2:
+        raise ValueError('time_dep_corr must be a 2D array-like')
+    if axis_time < 0:
+        axis_time = axis_time + 2
+    if axis_space < 0:
+        axis_space = axis_space + 2
+    if {axis_time, axis_space} != {0, 1}:
+        raise ValueError('axis_time and axis_space must cover the 2 axes of the input.')
+
     ft_space, k = fourier_transform_space(lat, time_dep_corr, axis=axis_space)
+    # ft_space : C[t, kx (,ky) (,u)] OR C[kx (,ky) (,u), t]
     k_reduced = lat.BZ.reduce_points(k)
+    if axis_time > axis_space:
+        axis_time = axis_time + ft_space.ndim - time_dep_corr.ndim
     # optional linear prediction
     if linear_predict is True:
         ft_space = linear_prediction(
@@ -99,33 +140,69 @@ def spectral_function(
             truncation_mode=truncation_mode,
             rel_split=rel_split,
         )
+
     # optional gaussian windowing
     if gaussian_window is True:
         ft_space = apply_gaussian_windowing(ft_space, sigma, axis=axis_time)
     # fourier transform in time C(k, t) -> C(k, w) = S
-    s_k_w, w = fourier_transform_time(ft_space, dt)
-    return {'S': s_k_w, 'k': k, 'k_reduced': k_reduced, 'w': w}
+    S, w = fourier_transform_time(ft_space, dt, axis=axis_time)
+    # S : C[w, kx (,ky) (,u)] OR C[kx (,ky) (,u), w]
+
+    # Normalize to S[w, kx (,ky)]
+    if axis_time != 0:
+        S = np.moveaxis(S, axis_time, 0)
+
+    return {'S': S, 'k': k, 'k_reduced': k_reduced, 'w': w}
 
 
 def fourier_transform_space(lat, a, axis=1):
+    """Perform space fourier transform x -> k.
+
+    Use fft (with a plus sign in the exponent)
+
+    Parameters
+    ----------
+    lat : :class:`~tenpy.models.lattice.Lattice`
+        The lattice used to translate MPS indices to spatial positions
+    a : array
+        Data to transform, which has MPS indices on a given `axis` and arbitrary other axes
+    axis : int
+        Which axis of `a` has the spatial MPS index.
+
+    Returns
+    -------
+    transformed : array
+        The transformed array in k space. Axis arrangement depends on the lattice.
+        If the input `a` has axes ``..., i, ...``, the result has axes
+        ``..., mx (, my) (, u), ...``, i.e. the MPS index ``i`` is replaced by one or two
+        indices of reciprocal spaces (one per lattice dimension) and optionally a unit-cell index,
+        if the lattice has more than one site per unit cell.
+    k : array
+        The wavevectors of reciprocal space.
+        For a 1D lattice, this is a 1D array; a list of wavenumbers
+        For a 2D lattice, this is a 3D array; a grid of wavevectors ``k_vec = [kx, ky] = k[mx, my, :]``
+
+    """
     # transform mps array to lattice array
     a = lat.mps2lat_values(a, axes=axis)  # axis is only an int, since MPS is always "flattened"
+
     if lat.dim == 1:
-        ft_space = np.fft.fftn(a, axes=(1,))
-        k = np.fft.fftfreq(ft_space.shape[1])
+        ft_space = np.fft.fftn(a, axes=(axis,))
+        k = np.fft.fftfreq(ft_space.shape[axis])
         # shifting
-        ft_space = np.fft.fftshift(ft_space, axes=1)
+        ft_space = np.fft.fftshift(ft_space, axes=axis)
         k = np.fft.fftshift(k)
         # make sure k is returned in correct basis
         # use the norm for the reciprocal basis, in case the basis is 2d (e.g. the ladder lattice)
         k = k * np.linalg.norm(lat.reciprocal_basis)
-    else:
-        # only transform over dims (1, 2), since 3 could hold unit cell index
-        ft_space = np.fft.fftn(a, axes=(1, 2))
-        k_x = np.fft.fftfreq(ft_space.shape[1])
-        k_y = np.fft.fftfreq(ft_space.shape[2])
+    elif lat.dim == 2:
+        # mps2lat_values mapped axis i to x, y
+        axes_space = (axis, axis + 1)
+        ft_space = np.fft.fftn(a, axes=axes_space)
+        k_x = np.fft.fftfreq(ft_space.shape[axes_space[0]])
+        k_y = np.fft.fftfreq(ft_space.shape[axes_space[1]])
         # shifting
-        ft_space = np.fft.fftshift(ft_space, axes=(1, 2))
+        ft_space = np.fft.fftshift(ft_space, axes=axes_space)
         k_x = np.fft.fftshift(k_x)
         k_y = np.fft.fftshift(k_y)
         # make sure k is returned in correct basis (-> transform into reciprocal basis)
@@ -134,14 +211,22 @@ def fourier_transform_space(lat, a, axis=1):
         k_y = b2 * k_y.reshape(-1, 1)  # multiply k_y by its basis vector (b2)
         # if k is indexed like (kx, ky) a coordinate (2d) is returned.
         k = k_x[:, np.newaxis, :] + k_y[np.newaxis, :, :]
+    else:
+        raise NotImplementedError
     return ft_space, k
 
 
 def fourier_transform_time(a, dt, axis=0):
+    """Time-to-frequency fourier transform.
+
+    Use ifft (with a minus sign in the exponent) on given `axis` of input data `a`.
+    Return transformed data and a 1D array of the :math:`omega` frequencies at each index of
+    the transformed axis.
+    """
     # fourier transform in time
     # (note that ifft is used, resulting in a minus sign in the exponential)
     ft_time = np.fft.ifft(a, axis=axis) * a.shape[axis]  # renormalize
-    w = np.fft.fftfreq(len(ft_time), dt / (2 * np.pi))
+    w = np.fft.fftfreq(ft_time.shape[axis], dt / (2 * np.pi))
     # shifting
     ft_time = np.fft.fftshift(ft_time, axes=axis)
     w = np.fft.fftshift(w)

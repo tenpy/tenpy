@@ -168,6 +168,8 @@ def get_alpha_and_c(x, lpc, truncation_mode='cutoff', epsilon=10e-07):
         evals[np.abs(evals) > 1] = 0
     elif truncation_mode == 'conjugate':
         evals[np.abs(evals) > 1] = 1 / np.conj(evals[np.abs(evals) > 1])
+    else:
+        raise ValueError(f'Unknown truncation_mode: {truncation_mode}')
 
     x_tilde_N = x[-len(lpc) :][::-1]
     shape = (-1,) + (x.ndim - 1) * (1,)
