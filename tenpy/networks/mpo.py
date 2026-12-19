@@ -58,7 +58,7 @@ from ..tools import (
     to_iterable,
     vert_join,
 )
-from .mps import MPS, BaseEnvironment, MPSGeometry, TransferMatrix
+from .mps import MPS, BaseEnvironment, MPSEnvironment, MPSGeometry, TransferMatrix
 
 # from .site import group_sites
 from .terms import TermList, Terms
@@ -903,8 +903,7 @@ class MPO(MPSGeometry):
         if remainder != 0:
             msg = f'Number of sites must be an integer multiple of unit_cell_width={unit_cell_width}.'
             raise ValueError(msg)
-        L = self.L
-        sites = [self.sites[i % L] for i in range(first, last + 1)]
+        sites = [self.get_site(i) for i in range(first, last + 1)]
         W = [self.get_W(i) for i in range(first, last + 1)]
         cp = self.__class__(sites, W, 'segment', self.max_range, self.explicit_plus_hc, unit_cell_width)  # no graph
         cp.grouped = self.grouped
@@ -1064,11 +1063,11 @@ class MPO(MPSGeometry):
 
         """
         if self.finite:
-            return self.expectation_value_finite(psi, **init_env_data)
-        elif self.max_range is None or self.max_range > 10 * self.L:
-            return self.expectation_value_TM(psi, tol=tol, **init_env_data)
+            return self.expectation_value_finite(psi, init_env_data=init_env_data)
+        elif init_env_data or self.max_range is None or self.max_range > 10 * self.L:
+            return self.expectation_value_TM(psi, tol=tol, init_env_data=init_env_data)
         else:
-            return self.expectation_value_power(psi, tol=tol, max_range=max_range, **init_env_data)
+            return self.expectation_value_power(psi, tol=tol, max_range=max_range)
 
     def expectation_value_finite(self, psi: MPS, init_env_data={}) -> float | complex:
         """Calculate ``<psi|self|psi>/<psi|psi>`` for finite MPS.
@@ -1089,7 +1088,7 @@ class MPO(MPSGeometry):
         """
         if psi.bc == 'segment':
             if len(init_env_data) == 0:
-                init_env_data['start_env_sites'] = 0
+                init_env_data = {'start_env_sites': 0}
                 warnings.warn(
                     'MPO.expectation_value(psi) with segment psi needs environments! '
                     'Can only estimate value completely ignoring contributions '
@@ -2496,6 +2495,7 @@ class MPOGraph(MPSGeometry):
         ----------
         i : int
             Site index at which the edge of the graph is to be inserted.
+            For infinite systems, `op` acts on site `i`, also if that is outside of the unit cell.
         keyL : hashable
             The state at bond (i-1, i) to connect from. If it does not exist yet, it is added.
         keyR : hashable
@@ -2519,6 +2519,8 @@ class MPOGraph(MPSGeometry):
 
         if self.finite and not (-self.L <= i < self.L):
             raise ValueError('Index out of range for finite system')
+        if not self.finite:
+            op = self.shift_Tensor_unit_cells(op, -(i // self.L))
         i = i % self.L
         G = self.graph[i]
 
@@ -2570,12 +2572,12 @@ class MPOGraph(MPSGeometry):
         """
         i = i % self.L
         if not self.finite and i == 0 and keyL in self.states[self.L]:
-            w = self.states[self.L][keyL]
+            w = self.states[self.L][keyL].shift_sectors([-self.unit_cell_width])
             if keyL in self.states[i] and self.states[i][keyL] != w:
                 raise ValueError('Incompatible virtual legs across the MPO unit-cell boundary')
             self.states[i][keyL] = w
         if not self.finite and i == self.L - 1 and keyR in self.states[0]:
-            w = self.states[0][keyR]
+            w = self.states[0][keyR].shift_sectors([self.unit_cell_width])
             if keyR in self.states[self.L] and self.states[self.L][keyR] != w:
                 raise ValueError('Incompatible virtual legs across the MPO unit-cell boundary')
             self.states[self.L][keyR] = w
@@ -2823,7 +2825,7 @@ class MPOEnvironment(BaseEnvironment):
         age_LP: int = 0,
         age_RP: int = 0,
         start_env_sites: int = None,
-        force_init_method: Literal['iter', 'TM', None] = 'iter',
+        force_init_method: Literal['iter', 'TM', None] = None,
         gmres_options: dict[str, Any] | None = None,
     ):
         """(Re)initialize first LP and last RP from the given data.
@@ -2858,6 +2860,7 @@ class MPOEnvironment(BaseEnvironment):
             See above.
         force_init_method : {None, 'iter', 'TM'}
             Force method 'TM' or 'iter' as described above for **infinite** MPS.
+            Defaults to 'TM', since 'iter' is not supported yet.
         gmres_options : dict
             Further optional parameters for :class:`lasyten.tensors.krylov_based.GMRES`.
             Only relevant for **infinite** MPS if method 'iter' is used to get `init_LP`/`init_RP`.
@@ -2891,10 +2894,9 @@ class MPOEnvironment(BaseEnvironment):
                     warnings.warn(msg, stacklevel=4)
                     force_init_method = 'TM'
             if force_init_method is None:
-                if (max(self.ket.chi) <= 150) or (not _mpo_check_for_iter_LP_RP_infinite(self.H)):
-                    force_init_method = 'TM'
-                else:
-                    force_init_method = 'iter'
+                # TODO: use 'iter' for chi > 150 if _mpo_check_for_iter_LP_RP_infinite(self.H),
+                #       once MPOEnvironmentBuilder is supported
+                force_init_method = 'TM'
 
             # call that method
             if force_init_method == 'iter':
@@ -2913,27 +2915,25 @@ class MPOEnvironment(BaseEnvironment):
         if self.finite and start_env_sites != 0:
             warnings.warn('setting `start_env_sites` to 0 for finite MPS')
             start_env_sites = 0
-        init_LP, init_RP = self._check_compatible_legs(init_LP, init_RP, start_env_sites)
+        init_LP, init_RP = self._check_compatible_legs(init_LP, init_RP)
         if self.ket.bc == 'segment' and (init_LP is None or init_RP is None):
             raise ValueError('Environments with segment b.c. need explicit environments!')
         super().init_first_LP_last_RP(init_LP, init_RP, age_LP, age_RP, start_env_sites)
 
-    def _check_compatible_legs(self, init_LP, init_RP, start_env_sites):
+    def _check_compatible_legs(self, init_LP, init_RP):
         if init_LP is not None:
             try:
-                i = -start_env_sites
-                assert init_LP.get_leg('wR') == self.H.get_W(i).get_leg('wL').dual
+                assert init_LP.get_leg('wR') == self.H.get_W(0).get_leg('wL').dual
             except AssertionError:
                 warnings.warn('dropping `init_LP` with incompatible MPO legs')
                 init_LP = None
         if init_RP is not None:
             try:
-                j = self.L - 1 + start_env_sites
-                assert init_LP.get_leg('wL') == self.H.get_W(j).get_leg('wR').dual
+                assert init_RP.get_leg('wL') == self.H.get_W(self.L - 1).get_leg('wR').dual
             except AssertionError:
                 warnings.warn('dropping `init_RP` with incompatible MPO legs')
                 init_RP = None
-        return super()._check_compatible_legs(init_LP, init_RP, start_env_sites)
+        return super()._check_compatible_legs(init_LP, init_RP)
 
     def test_sanity(self):
         """Sanity check, raises ValueErrors, if something is wrong."""
@@ -2999,16 +2999,7 @@ class MPOEnvironment(BaseEnvironment):
         i0 = i - start_env_sites
         init_LP = super().init_LP(i0, 0)
         assert init_LP.labels == ['vR*', 'vR']
-        mpo_wL = self.H.get_W(i0).get_leg('wL')
-        assert isinstance(mpo_wL, lasy.DirectSumSpace)
-        init_LP = lasy.add_trivial_leg(init_LP, 1, label='wR', is_dual=not mpo_wL.is_dual)
-        mask = mpo_wL.projection_onto_summand(
-            'IdL',
-            backend=init_LP.backend,
-            labels=['wL', 'wR'],
-            device=init_LP.device,
-        )
-        init_LP = lasy.planar_contract_mask(init_LP, mask, 'wR', 'wL')
+        init_LP = _add_wR(init_LP, self.H.get_W(i0).get_leg('wL'), 'IdL')
         # TODO do we care about the leg arrangement or not?
         for j in range(i0, i):
             init_LP = self._contract_LP(j, init_LP)
@@ -3033,13 +3024,7 @@ class MPOEnvironment(BaseEnvironment):
         i0 = i + start_env_sites
         init_RP = super().init_RP(i0, 0)
         assert init_RP.labels == ['vL*', 'vL']
-        mpo_wR = self.H.get_W(i0).get_leg('wR')
-        assert isinstance(mpo_wR, lasy.DirectSumSpace)
-        init_RP = lasy.add_trivial_leg(init_RP, 0, label='wL', is_dual=not mpo_wR.is_dual)
-        mask = mpo_wR.projection_onto_summand(
-            'IdR', backend=init_RP.backend, labels=['wR', 'wL'], device=init_RP.device
-        )
-        init_RP = lasy.planar_contract_mask(init_RP, mask, 'wL', 'wR')
+        init_RP = _add_wL(init_RP, self.H.get_W(i0).get_leg('wR'), 'IdR')
         for j in range(i0, i, -1):
             init_RP = self._contract_RP(j, init_RP)
         return init_RP
@@ -3235,7 +3220,7 @@ class MPOEnvironmentBuilder:
 
     def __init__(self, H, psi):
         warnings.warn(
-            'MPOEnvironmentBuilder is not yet supported. To run iDMRG for now, you can e.g. set '
+            'MPOEnvironmentBuilder is not yet supported. Use force_init_method="TM" or e.g. set '
             'resume_data={"init_env_data": dict(start_env_sites=0)} in the DMRG engine kwargs'
         )
         raise NotImplementedError('TODO: MPOEnvironmentBuilder')
@@ -3746,7 +3731,7 @@ class MPOEnvironmentBuilder:
         return -x_sol  # cancel global minus sign
 
 
-class MPOTransferMatrix(lasy.sparse.LinearOperator):
+class MPOTransferMatrix(lasy.tensors.sparse.LinearOperator):
     """Transfermatrix of a Hamiltonian-like MPO sandwiched between canonicalized MPS.
 
     Given an MPS in canonical form, this class helps to find the correct initial MPO environment
@@ -3764,141 +3749,110 @@ class MPOTransferMatrix(lasy.sparse.LinearOperator):
         Should have 'IdL' and 'IdR'.
     psi : :class:`~tenpy.networks.mps.MPS`
         The MPS to project on. Should be given in usual 'ket' form;
-        we call `conj()` on the matrices directly.
+        we take the hermitian conjugate of the matrices directly.
     transpose : bool
         Whether `self.matvec` acts on `RP` (``False``) or `LP` (``True``).
-    guess : :class:`~tenpy.linalg.np_conserved.Array`
+    guess : :class:`~lasyten.Tensor`
         Initial guess for the converged environment.
 
     Attributes
     ----------
+    L : int
+        Number of sites in the transfer matrix.
     transpose : bool
         Whether `self.matvec` acts on `RP` (``False``) or `LP` (``True``).
-    dtype :
-        Common dtype of `H` and `psi`.
-    IdL, IdR : int
-        Indices of the MPO leg between unit cells, where only identities are to the left/right.
-    _M, _M_conj, _W : list of :class:`~tenpy.linalg.np_conserved.Array`
-        Tensors to be contracted into `vec` in :meth:`matvec`.
-    guess : :class:`~tenpy.linalg.np_conserved.Array`
-        Initial guess as npc Array.
-    flat_linop : :class:`~tenpy.linalg.sparse.FlatLinearOperator`
-        Wrapper to allow calling scipy sparse functions.
-    flat_guess :
-        Initial guess suitable for `flat_linop` in non-tenpy form.
+    guess : :class:`~lasyten.Tensor`
+        Initial guess for the dominant eigenvector.
     unit_cell_width : int
         See :attr:`~tenpy.models.lattice.Lattice.mps_unit_cell_width`.
+    _M, _M_conj, _W : list of :class:`~lasyten.Tensor`
+        Tensors to be contracted into `vec` in :meth:`matvec`, in the order of contraction.
+    _E_shift : :class:`~lasyten.Tensor`
+        The part of `vec` which grows with the energy: identity on the "IdL" part (transpose=False)
+        or "IdR" part (transpose=True).
+    _proj_norm, _proj_rho, _proj_subtr : :class:`~lasyten.Tensor`
+        Environments from the other side, to be contracted with `vec` in :meth:`_overlap`.
 
     """
 
-    def __init__(self, H, psi, transpose=False, guess=None, _subtraction_gauge='rho'):
-        raise NotImplementedError('TODO: MPOTransferMatrix')
+    def __init__(
+        self,
+        H: MPO,
+        psi: MPS,
+        transpose: bool = False,
+        guess: lasy.Tensor | None = None,
+        _subtraction_gauge: Literal['rho', 'trace'] = 'rho',
+    ):
         if psi.finite or H.bc != 'infinite':
             raise ValueError('Only makes sense for infinite MPS')
-        self.L = L = lcm(H.L, psi.L)
         if np.linalg.norm(psi.norm_test()) > 1.0e-10:
             raise ValueError('psi should be in canonical form!')
         if psi._p_label != ['p']:
             raise NotImplementedError('What would the MPO act on...?')
-        self.dtype = dtype = np.promote_types(psi.dtype, H.dtype)
+        self.L = L = lcm(H.L, psi.L)
         self.transpose = transpose
-        self._M = []
-        self._M_conj = []
-        self._W = []
-        self.IdL = H.get_IdL(0)
-        self.IdR = H.get_IdR(-1)  # on bond between MPS unit cells
         self.unit_cell_width = H.unit_cell_width * (L // H.L)
-        if self.IdL is None or self.IdR is None:
+        self._explicit_plus_hc = H.explicit_plus_hc
+        dtype = lasy.Dtype.common(psi.dtype, H.dtype)
+
+        sites = range(L) if transpose else range(L)[::-1]
+        self._M = [psi.get_B(i, 'A' if transpose else 'B') for i in sites]
+        self._M_conj = [B.hc for B in self._M]
+        self._W = [H.get_W(i) for i in sites]
+
+        # `vec` lives on the bond left of site j
+        j = 0 if transpose else L
+        wL, wR = H.get_W(j).get_leg('wL'), H.get_W(j - 1).get_leg('wR')
+        if not all(Id in w.summand_labels for w in (wL, wR) for Id in ('IdL', 'IdR')):
             raise ValueError('MPO needs to have structure with IdL/IdR')
-        S = psi.get_SL(0)
+        env = MPSEnvironment(psi, psi, start_env_sites=0)
+        eye_L = env.init_LP(j).as_dtype(dtype)
+        eye_R = env.init_RP(j - 1).as_dtype(dtype)
+        S = psi.get_SL(j)
         if not transpose:  # right to left
-            wR = H.get_W(self.L - 1).get_leg('wR')
-            wL = wR.conj()
-            vR = psi.get_B(psi.L - 1, 'B').get_leg('vR')
-            if isinstance(S, npc.Array):
-                rho = npc.tensordot(S, S.conj(), axes=['vL', 'vL*'])
+            default_guess = _add_wL(eye_R, wR, 'IdR')
+            self._E_shift = _add_wL(eye_R, wR, 'IdL')
+            self._proj_norm = _add_wR(eye_L, wL, 'IdR')
+            proj_trace = _add_wR(eye_L, wL, 'IdL')
+            if isinstance(S, lasy.DiagonalTensor):
+                rho = lasy.scale_axis(lasy.scale_axis(eye_L, S.hc, 'vR*'), S, 'vR')
             else:
-                S2 = S**2
-                rho = npc.diag(S2, vR, labels=['vR', 'vR*'])
-
-            self.acts_on = ['vL', 'wL', 'vL*']  # vec: vL wL vL*
-
-            for i in reversed(range(self.L)):
-                # optimize: transpose arrays to mostly avoid it in matvec
-                B = psi.get_B(i, 'B').astype(dtype, False)
-                self._M.append(B.transpose(['vL', 'p', 'vR']))
-                self._W.append(H.get_W(i).transpose(['p*', 'wR', 'p', 'wL']).astype(dtype, False))
-                self._M_conj.append(B.conj().itranspose(['vR*', 'p*', 'vL*']))
-
-            # vR = self._M[0].get_leg('vR')
-            self._chi0 = chi0 = vR.ind_len
-            eye_R = npc.diag(1.0, vR.conj(), dtype=dtype, labels=['vL', 'vL*'])
-            self._E_shift = eye_R.add_leg(wL, self.IdL, axis=1, label='wL')  # vL wL vL*
-            self._proj_trace = self._E_shift.conj().iset_leg_labels(['vR', 'wR', 'vR*']) / chi0
-            self._proj_norm = eye_R.add_leg(wL, self.IdR, axis=1, label='wL').conj()  # vL* wL* vL
-            self._proj_rho = rho.add_leg(wR, self.IdL, axis=1, label='wR')  # vR wR vR*
+                rho = lasy.planar_contraction(eye_L, S.hc, ['vR*'], ['vL*'])
+                rho = lasy.planar_contraction(rho, S, ['vR'], ['vL'])
+            self._proj_rho = _add_wR(rho, wL, 'IdL')
         else:  # left to right
-            wL = H.get_W(0).get_leg('wL')
-            wR = wL.conj()
-            vL = psi.get_B(0, 'A').get_leg('vL')
-            if isinstance(S, npc.Array):
-                rho = npc.tensordot(S.conj(), S, axes=['vR*', 'vR'])
+            default_guess = _add_wR(eye_L, wL, 'IdL')
+            self._E_shift = _add_wR(eye_L, wL, 'IdR')
+            self._proj_norm = _add_wL(eye_R, wR, 'IdL')
+            proj_trace = _add_wL(eye_R, wR, 'IdR')
+            if isinstance(S, lasy.DiagonalTensor):
+                rho = lasy.scale_axis(lasy.scale_axis(eye_R, S.hc, 'vL*'), S, 'vL')
             else:
-                S2 = S**2
-                rho = npc.diag(S2, vL.conj(), labels=['vL*', 'vL'])
-
-            self.acts_on = ['vR*', 'wR', 'vR']  # labels of the vec
-
-            for i in range(self.L):
-                A = psi.get_B(i, 'A').astype(dtype, False)
-                self._M.append(A.transpose(['vL', 'p', 'vR']))
-                self._W.append(H.get_W(i).transpose(['wR', 'p', 'wL', 'p*']).astype(dtype, False))
-                self._M_conj.append(A.conj().itranspose(['vR*', 'p*', 'vL*']))
-
-            # vL = self._M[0].get_leg('vL')
-            self._chi0 = chi0 = vL.ind_len
-            eye_L = npc.diag(1.0, vL, dtype=dtype, labels=['vR*', 'vR'])
-            self._E_shift = eye_L.add_leg(wR, self.IdR, axis=1, label='wR')  # vR* wR vR
-            self._proj_trace = self._E_shift.conj().iset_leg_labels(['vL*', 'wL', 'vL']) / chi0
-            self._proj_norm = eye_L.add_leg(wR, self.IdL, axis=1, label='wR').conj()  # vR wR* vR*
-            self._proj_rho = rho.add_leg(wL, self.IdR, axis=1, label='wL')  # vL* wL vL
+                rho = lasy.planar_contraction(eye_R, S.hc, ['vL*'], ['vR*'])
+                rho = lasy.planar_contraction(rho, S, ['vL'], ['vR'])
+            self._proj_rho = _add_wL(rho, wR, 'IdR')
+        self._proj_norm = self._proj_norm / self._overlap(self._proj_norm, default_guess)
         if _subtraction_gauge == 'trace':
-            self._proj_subtr = self._proj_trace
+            self._proj_subtr = proj_trace / self._overlap(proj_trace, self._E_shift)
         elif _subtraction_gauge == 'rho':
             self._proj_subtr = self._proj_rho
         else:
             raise ValueError(f'unknown _subtraction_gauge={_subtraction_gauge!r}')
+
         # check guess for correctness
-        if guess is not None:
-            try:
-                if not transpose:
-                    guess.get_leg('wL').test_equal(wL)
-                    guess.get_leg('vL').test_contractible(vR)
-                    guess.get_leg('vL*').test_equal(vR)
-                else:
-                    guess.get_leg('wR').test_equal(wR)
-                    guess.get_leg('vR').test_contractible(vL)
-                    guess.get_leg('vR*').test_equal(vL)
-            except ValueError:
-                logger.warning('dropping guess for MPOTransferMatrix with incompatible legs')
-                guess = None
+        labels = default_guess.labels.as_list()
+        if guess is not None and any(guess.get_leg(l) != default_guess.get_leg(l) for l in labels):
+            logger.warning('dropping guess for MPOTransferMatrix with incompatible legs')
+            guess = None
         if guess is None:
-            if not transpose:
-                guess = eye_R.add_leg(wL, self.IdR, axis=1, label='wL')  # vL wL vL*
-            else:
-                guess = eye_L.add_leg(wR, self.IdL, axis=1, label='wR')  # vR* wR vR
-            # no need to _project: E = 0
+            guess = default_guess  # no need to _project: E = 0
         else:
-            if not transpose:
-                guess = guess.transpose(['vL', 'wL', 'vL*'])  # copy!
-            else:
-                guess = guess.transpose(['vR*', 'wR', 'vR'])  # copy!
-            self._project(guess)
+            guess = lasy.planar_permute_legs(
+                guess.as_dtype(dtype), codomain=default_guess.codomain_labels, domain=default_guess.domain_labels
+            )
+            guess = self._project(guess)
         self.guess = guess
-        self.flat_linop, self.flat_guess = npc.FlatLinearOperator.from_guess_with_pipe(
-            self.matvec, self.guess, dtype=dtype
-        )
-        self._explicit_plus_hc = H.explicit_plus_hc
+        super().__init__([guess.get_leg(l) for l in labels], dtype, labels)
 
     def matvec(self, vec: lasy.Tensor, project: bool = True) -> lasy.Tensor:
         """One matvec-operation.
@@ -3911,39 +3865,42 @@ class MPOTransferMatrix(lasy.sparse.LinearOperator):
             into something that is translation invariant.
 
         """
+        codomain, domain = vec.codomain_labels, vec.domain_labels
         if not self.transpose:  # right to left
-            assert vec.labels.are('vL', 'wL', 'vL*', planar=True)
-            vec.itranspose(['vL', 'wL', 'vL*'])  # shouldn't do anything
             for Bc, W, B in zip(self._M_conj, self._W, self._M):
                 vec = MPOEnvironment.RP_contraction.evaluate(dict(RP=vec, Bk=B, W=W, Bb=Bc))
-            vec = vec.shift_charges_horizontal(dx_0=self.unit_cell_width)
         else:
-            assert vec.labels.are('vR*', 'wR', 'vR', planar=True)
             for Ac, W, A in zip(self._M_conj, self._W, self._M):
                 vec = MPOEnvironment.LP_contraction.evaluate(dict(LP=vec, Bk=A, W=W, Bb=Ac))
-            vec = vec.shift_charges_horizontal(dx_0=-self.unit_cell_width)
+        vec = lasy.shift_sectors(vec, [-self.unit_cell_width if self.transpose else self.unit_cell_width])
+        vec = lasy.planar_permute_legs(vec, codomain=codomain, domain=domain)
         if project:
-            self._project(vec)
+            vec = self._project(vec)
         return vec
 
-    def _project(self, vec):
-        """Project out additive energy part from vec."""
-        if not self.transpose:  # Acts to the right, T * RP = RP + e_R * I
-            vec.itranspose(['vL', 'wL', 'vL*'])  # shouldn't do anything
-            E = npc.inner(vec, self._proj_subtr, axes=[['vL', 'wL', 'vL*'], ['vR', 'wR', 'vR*']])
-            vec -= self._E_shift * E
-        else:  # Acts to the left, LP * T = LP + e_L * I
-            vec.itranspose(['vR*', 'wR', 'vR'])  # shouldn't do anything
-            E = npc.inner(vec, self._proj_subtr, axes=[['vR*', 'wR', 'vR'], ['vL*', 'wL', 'vL']])
-            vec -= self._E_shift * E
+    def _overlap(self, proj: lasy.Tensor, vec: lasy.Tensor) -> lasy.BlockBackend.Scalar:
+        """Contract `vec` with an environment `proj` from the other side."""
+        LP, RP = (vec, proj) if self.transpose else (proj, vec)
+        return lasy.planar_contraction(LP, RP, ['vR*', 'wR', 'vR'], ['vL*', 'wL', 'vL'])
 
-    def dominant_eigenvector(self, **kwargs) -> tuple[float | complex, lasy.Tensor]:
-        """Find dominant eigenvector of self using :mod:`scipy.sparse`.
+    def _project(self, vec: lasy.Tensor) -> lasy.Tensor:
+        """Project out additive energy part from vec."""
+        # transpose=False: T * RP = RP + e_R * I; transpose=True: LP * T = LP + e_L * I
+        return vec - self._E_shift * self._overlap(self._proj_subtr, vec)
+
+    def dominant_eigenvector(
+        self, tol: float = 1.0e-13, N_max: int = 80, max_restarts: int = 50
+    ) -> tuple[float | complex, lasy.Tensor]:
+        """Find dominant eigenvector of self with the :class:`~lasyten.tensors.krylov_based.Arnoldi` method.
 
         Parameters
         ----------
-        **kwargs :
-            Keyword arguments for :meth:`~tenpy.linalg.sparse.FlatLinearOperator.eigenvectors`.
+        tol : float
+            Tolerance for the residual ``norm(self.matvec(v) - val * v) / norm(v)``.
+        N_max : int
+            Maximum dimension of the Krylov space in each Arnoldi run.
+        max_restarts : int
+            Maximum number of restarts.
 
         Returns
         -------
@@ -3953,14 +3910,20 @@ class MPOTransferMatrix(lasy.sparse.LinearOperator):
             Eigenvector to be used as initial LP/RP for an :class:`MPOEnvironment`.
 
         """
-        if 'v0_npc' not in kwargs:
-            kwargs.setdefault('v0', self.flat_guess)
-        vals, vecs = self.flat_linop.eigenvectors(**kwargs)
-        val = vals[0]
-        v0 = vecs[0]
-        v0 = v0.split_legs()
-        norm = npc.inner(self._proj_norm, v0, axes='range', do_conj=False) / self._chi0
-        return val, v0 / norm
+        options = dict(N_min=2, N_max=N_max, N_cache=N_max, E_tol=0.1 * tol)
+        vec = self.guess / lasy.norm(self.guess)
+        for _ in range(max_restarts + 1):
+            # check first: Arnoldi can not start from an exact eigenvector
+            new_vec = self.matvec(vec)
+            val = lasy.inner(vec, new_vec).to_numpy()
+            err = lasy.norm(new_vec - vec * complex(val)).to_numpy()
+            if err <= tol:
+                break
+            _, vecs, _ = lasy.tensors.Arnoldi(self, vec, options).run()
+            vec = vecs[0] / lasy.norm(vecs[0])
+        else:
+            logger.warning('MPOTransferMatrix.dominant_eigenvector not converged: error %.1e', err)
+        return np.real_if_close(val).item(), vec / self._overlap(self._proj_norm, vec)
 
     def energy(self, dom_vec: lasy.Tensor) -> float | complex:
         """Given the dominant eigenvector, calculate the energy per MPS site.
@@ -3973,17 +3936,12 @@ class MPOTransferMatrix(lasy.sparse.LinearOperator):
             Energy *per site* of the MPS.
 
         """
-        if not self.transpose:
-            axes = (['vL', 'wL', 'vL*'], ['vR', 'wR', 'vR*'])
-        else:
-            axes = (['vR*', 'wR', 'vR'], ['vL*', 'wL', 'vL'])
-        E0 = npc.inner(dom_vec, self._proj_rho, axes)
-        vec = self.matvec(dom_vec, project=False)
-        E = npc.inner(vec, self._proj_rho, axes)
+        E0 = self._overlap(self._proj_rho, dom_vec).to_numpy()
+        E = self._overlap(self._proj_rho, self.matvec(dom_vec, project=False)).to_numpy()
         E = (E - E0) / self.L
         if self._explicit_plus_hc:
             E = np.real(E + np.conj(E))
-        return E
+        return np.real_if_close(E).item()
 
     @classmethod
     def find_init_LP_RP(
@@ -4024,8 +3982,7 @@ class MPOTransferMatrix(lasy.sparse.LinearOperator):
             Possible values are 'rho' and 'trace'; see documentation for MPOTransferMatrix
             for more details.
         **kwargs :
-            Further keyword arguments for
-            :meth:`~tenpy.linalg.sparse.FlatLinearOperator.eigenvectors`.
+            Further keyword arguments for :meth:`dominant_eigenvector`.
 
         Returns
         -------
@@ -4068,12 +4025,16 @@ class MPOTransferMatrix(lasy.sparse.LinearOperator):
                     'Need to have an integer number of unit cells for the bond to be the same.'
                 )
             SL = psi.get_SL(first)
-            if not isinstance(SL, npc.Array):
-                vL = init_env_data['init_LP'].get_leg('vR').conj()
-                SL = npc.diag(SL, vL, dtype=np.promote_types(psi.dtype, H.dtype), labels=['vL', 'vR'])
-            E0 = npc.tensordot(init_env_data['init_LP'], SL, axes=(['vR'], ['vL']))
-            E0 = npc.tensordot(E0, SL.conj(), axes=(['vR*'], ['vL*']))
-            E0 = npc.tensordot(E0, init_env_data['init_RP'], axes=(['vR', 'wR', 'vR*'], ['vL', 'wL', 'vL*']))
+            if isinstance(SL, lasy.DiagonalTensor):
+                E0 = lasy.scale_axis(lasy.scale_axis(init_env_data['init_LP'], SL.hc, 'vR*'), SL, 'vR')
+            else:
+                E0 = lasy.planar_contraction(init_env_data['init_LP'], SL.hc, ['vR*'], ['vL*'])
+                E0 = lasy.planar_contraction(E0, SL, ['vR'], ['vL'])
+            # LP and RP are on equivalent bonds, but in different unit cells
+            num_sites = L if last is None else last + 1 - first
+            RP = lasy.shift_sectors(init_env_data['init_RP'], [-num_sites * H.unit_cell_width // H.L])
+            E0 = lasy.planar_contraction(E0, RP, ['vR*', 'wR', 'vR'], ['vL*', 'wL', 'vL'])
+            E0 = np.real_if_close(E0.to_numpy()).item()
             # E0 = LP * s^2 * RP on site 0
             return init_env_data, Es, E0
         # else:
@@ -4212,6 +4173,22 @@ def _mpo_graph_state_order(key):
     if key == 'IdR':
         return 3, ''
     return 2, str(key)
+
+
+def _add_wL(RP: lasy.Tensor, mpo_wR: lasy.DirectSumSpace, summand: str) -> lasy.Tensor:
+    """Add the leg ``wL`` to `RP` with legs ``vL*, vL``, which is only non-zero in the given `summand`."""
+    assert isinstance(mpo_wR, lasy.DirectSumSpace)
+    RP = lasy.add_trivial_leg(RP, 0, label='wL', is_dual=not mpo_wR.is_dual)
+    mask = mpo_wR.projection_onto_summand(summand, backend=RP.backend, labels=['wR', 'wL'], device=RP.device)
+    return lasy.planar_contract_mask(RP, mask, 'wL', 'wR')
+
+
+def _add_wR(LP: lasy.Tensor, mpo_wL: lasy.DirectSumSpace, summand: str) -> lasy.Tensor:
+    """Add the leg ``wR`` to `LP` with legs ``vR*, vR``, which is only non-zero in the given `summand`."""
+    assert isinstance(mpo_wL, lasy.DirectSumSpace)
+    LP = lasy.add_trivial_leg(LP, 1, label='wR', is_dual=not mpo_wL.is_dual)
+    mask = mpo_wL.projection_onto_summand(summand, backend=LP.backend, labels=['wL', 'wR'], device=LP.device)
+    return lasy.planar_contract_mask(LP, mask, 'wR', 'wL')
 
 
 def _mpo_check_for_iter_LP_RP_infinite(mpo):
