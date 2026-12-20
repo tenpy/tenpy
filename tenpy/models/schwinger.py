@@ -39,6 +39,9 @@ class SchwingerModel(CouplingMPOModel):
     .. cfg:config :: SchwingerModel
         :include: CouplingMPOModel
 
+        L : int
+            Length of the chain.
+
         conserve : 'best' | 'Sz' | 'parity' | None
             What should be conserved. Defaults to ``'best'``, which maps
             to ``'Sz'``, which corresponds to conservation of total
