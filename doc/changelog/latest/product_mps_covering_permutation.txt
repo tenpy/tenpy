@@ -1,0 +1,2 @@
+- Fix :meth:`~tenpy.networks.mps.MPS.from_product_mps_covering` for an entry of the `index_map` that is neither sorted nor
+  just swaps pairs of sites, e.g. ``(1, 2, 0)``; it permuted the sites of the local MPS with the inverse of the necessary permutation.
