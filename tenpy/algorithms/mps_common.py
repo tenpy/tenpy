@@ -83,6 +83,15 @@ class Sweep(Algorithm):
             calculating charge combinations in the contractions, but one
             :meth:`matvec` is formally more expensive,
             :math:`O(2 d^3 \chi^3 D)`.
+        slices : int
+            Number of slices along the left virtual bond (``'vR*'`` leg of `LP`) used to evaluate
+            :meth:`EffectiveH.matvec` in chunks when `combine` is ``False``.
+            Default ``1`` disables slicing. Values ``> 1`` reduce peak transient memory during
+            :meth:`EffectiveH.matvec` by approximately a factor of `slices` with no extra FLOPs,
+            following the loop-slicing contraction strategy of
+            :doi:`10.1103/PhysRevB.86.045139` (Xie et al., Phys. Rev. B 86, 045139 (2012)),
+            Philippe Corboz, and :arxiv:`2611.09881` (Zhang, Haegeman, and He).
+            Cannot be combined with ``combine=True``.
         lanczos_params : dict
             Lanczos parameters as described in :cfg:config:`KrylovBased`.
         env_checkpoint_every : int | None
@@ -149,6 +158,11 @@ class Sweep(Algorithm):
         options = self.options
 
         self.combine = options.get('combine', False, bool)
+        self.slices = options.get('slices', 1, int)
+        if self.slices < 1:
+            raise ValueError(f'`slices` must be >= 1, got {self.slices!r}')
+        if self.combine and self.slices > 1:
+            raise ValueError('Cannot use `slices > 1` together with `combine=True`.')
         self.finite = self.psi.finite
         self.lanczos_params = options.subconfig('lanczos_params')
         self.mixer = None  # set to an actual mixer (if at all) in :meth:`mixer_activate``
@@ -522,7 +536,8 @@ class Sweep(Algorithm):
 
     def make_eff_H(self):
         """Create new instance of `self.EffectiveH` at `self.i0` and set it to `self.eff_H`."""
-        self.eff_H = self.EffectiveH(self.env, self.i0, self.combine, self.move_right)
+        eff_H_kwargs = {'slices': self.slices} if self.slices > 1 else {}
+        self.eff_H = self.EffectiveH(self.env, self.i0, self.combine, self.move_right, **eff_H_kwargs)
         # note: this order of wrapping is most effective.
         if hasattr(self.env, 'H') and self.env.H.explicit_plus_hc:
             self.eff_H = SumNpcLinearOperator(self.eff_H, self.eff_H.adjoint())
@@ -940,6 +955,93 @@ class IterativeSweeps(Sweep):
         self.mixer_cleanup()
 
 
+def _slice_LP(LP, n_slices):
+    """Partition `LP` along its ``'vR*'`` leg into up to `n_slices` zero-copy sub-arrays.
+
+    Returns ``None`` if the ``'vR*'`` leg cannot be split into more than one slice.
+    Otherwise returns a list of ``(LP_s, spec)`` tuples, where ``spec[new_qind]`` is
+    ``(orig_qind, start, stop)`` giving the slice inside the corresponding charge block of
+    ``LP.get_leg('vR*')``.
+    """
+    ax = LP.get_leg_index('vR*')
+    leg = LP.legs[ax]
+    chi = leg.ind_len
+    if n_slices <= 1 or chi <= 1:
+        return None
+    k = min(n_slices, chi)
+    target = (chi + k - 1) // k  # ceil(chi / k)
+
+    block_sizes = leg.get_block_sizes()
+    chunk_specs = []
+    cur = []
+    cur_len = 0
+    for orig_qind, blen in enumerate(block_sizes):
+        pos = 0
+        while pos < blen:
+            if cur_len >= target:
+                chunk_specs.append(cur)
+                cur = []
+                cur_len = 0
+            take = min(int(blen) - pos, target - cur_len)
+            cur.append((orig_qind, pos, pos + take))
+            cur_len += take
+            pos += take
+    if cur:
+        chunk_specs.append(cur)
+
+    if len(chunk_specs) <= 1:
+        return None
+
+    blocks_by_q = {}
+    for b_idx, qrow in enumerate(LP._qdata):
+        blocks_by_q.setdefault(int(qrow[ax]), []).append(b_idx)
+
+    ndim = LP.rank
+    LP_slices = []
+    for spec in chunk_specs:
+        kept_qinds = [entry[0] for entry in spec]
+        sub_lens = [entry[2] - entry[1] for entry in spec]
+        sub_slices = np.empty(len(spec) + 1, dtype=np.intp)
+        sub_slices[0] = 0
+        np.cumsum(sub_lens, out=sub_slices[1:])
+        sub_charges = leg.charges[kept_qinds].copy()
+        sub_leg = npc.LegCharge(leg.chinfo, sub_slices, sub_charges, qconj=leg.qconj)
+        if leg.sorted and leg.bunched:
+            sub_leg.sorted = True
+            sub_leg.bunched = True
+        else:
+            sub_leg.sorted = sub_leg.is_sorted()
+            sub_leg.bunched = sub_leg.is_bunched()
+
+        new_legs = list(LP.legs)
+        new_legs[ax] = sub_leg
+        LP_s = npc.Array(new_legs, LP.dtype, qtotal=LP.qtotal, labels=LP._labels)
+        new_data = []
+        new_qrows = []
+        sl_base = [slice(None)] * ndim
+        for new_qind, (orig_qind, start, stop) in enumerate(spec):
+            b_indices = blocks_by_q.get(orig_qind)
+            if not b_indices:
+                continue
+            sl_base[ax] = slice(start, stop)
+            sl = tuple(sl_base)
+            for b_idx in b_indices:
+                new_data.append(LP._data[b_idx][sl])  # zero-copy NumPy view
+                qrow = LP._qdata[b_idx].copy()
+                qrow[ax] = new_qind
+                new_qrows.append(qrow)
+        LP_s._data = new_data
+        if new_qrows:
+            LP_s._qdata = np.array(new_qrows, dtype=np.intp, order='C')
+            LP_s._qdata_sorted = False
+            LP_s.isort_qdata()
+        else:
+            LP_s._qdata = np.empty((0, ndim), dtype=np.intp)
+            LP_s._qdata_sorted = True
+        LP_slices.append((LP_s, spec))
+    return LP_slices
+
+
 class EffectiveH(NpcLinearOperator):
     """Prototype class for local effective Hamiltonians used in sweep algorithms.
 
@@ -1008,6 +1110,57 @@ class EffectiveH(NpcLinearOperator):
         """
         raise NotImplementedError('This function should be implemented in derived classes')
 
+    def _init_slices(self):
+        if self.slices < 1:
+            raise ValueError(f'`slices` must be >= 1, got {self.slices!r}')
+        if getattr(self, 'combine', False) and self.slices > 1:
+            raise ValueError('Cannot use `slices > 1` together with `combine=True`.')
+        self._LP_slices = _slice_LP(self.LP, self.slices) if self.slices > 1 else None
+
+    def _sliced_matvec(self, theta, contract_chunk):
+        """Evaluate `matvec(theta)` over pre-sliced `LP` chunks to bound transient peak memory."""
+        labels = theta.get_leg_labels()
+        full_vL_leg = self.LP.get_leg('vR*')
+        full_vL_sizes = full_vL_leg.get_block_sizes()
+        out_blocks = {}
+        out_legs = None
+        out_labels = None
+        out_dtype = None
+        out_qtotal = None
+        ax_vL = None
+
+        for LP_s, spec in self._LP_slices:
+            t = contract_chunk(LP_s, theta)
+            if out_legs is None:
+                ax_vL = t.get_leg_index('vL')
+                out_legs = list(t.legs)
+                out_legs[ax_vL] = full_vL_leg
+                out_labels = t.get_leg_labels()
+                out_dtype = t.dtype
+                out_qtotal = t.qtotal
+                ndim = t.rank
+                sl_base = [slice(None)] * ndim
+            for blk, qrow in zip(t._data, t._qdata):
+                orig_q, start, stop = spec[qrow[ax_vL]]
+                full_q = tuple(orig_q if j == ax_vL else int(qrow[j]) for j in range(ndim))
+                dest = out_blocks.get(full_q)
+                if dest is None:
+                    shape = list(blk.shape)
+                    shape[ax_vL] = int(full_vL_sizes[orig_q])
+                    dest = np.zeros(shape, dtype=out_dtype)
+                    out_blocks[full_q] = dest
+                sl_base[ax_vL] = slice(start, stop)
+                dest[tuple(sl_base)] = blk
+
+        out = npc.Array(out_legs, out_dtype, qtotal=out_qtotal, labels=out_labels)
+        if out_blocks:
+            out._data = list(out_blocks.values())
+            out._qdata = np.array(list(out_blocks.keys()), dtype=np.intp, order='C')
+            out._qdata_sorted = False
+            out.isort_qdata()
+        out.itranspose(labels)
+        return out
+
     def update_LP(self, env, i, U=None):
         """Equivalent to ``env.get_LP(i, store=True)``; optimized for `combine`.
 
@@ -1074,6 +1227,9 @@ class OneSiteH(EffectiveH):
     move_right : bool | None
         Whether the sweeping algorithm that calls for an `EffectiveH` is moving to the right,
         to the left or not moving.
+    slices : int, optional
+        Number of slices along the ``'vR*'`` leg of `LP` used in :meth:`matvec` to reduce peak
+        transient memory (see :cfg:option:`Sweep.slices`). Cannot be combined with ``combine=True``.
 
     Attributes
     ----------
@@ -1083,6 +1239,8 @@ class OneSiteH(EffectiveH):
         Labels of the state on which `self` acts. NB: class attribute.
         Overwritten by normal attribute, if `combine`.
     combine, move_right : bool
+        See above.
+    slices : int
         See above.
     LHeff, RHeff : :class:`~tenpy.linalg.np_conserved.Array`
         Only set if :attr:`combine`, and only one of them depending on :attr:`move_right`.
@@ -1096,7 +1254,7 @@ class OneSiteH(EffectiveH):
     length = 1
     acts_on = ['vL', 'p0', 'vR']
 
-    def __init__(self, env, i0, combine=False, move_right=True):
+    def __init__(self, env, i0, combine=False, move_right=True, slices=1):
         self.i0 = i0
         self.LP = env.get_LP(i0)
         self.RP = env.get_RP(i0)
@@ -1104,12 +1262,14 @@ class OneSiteH(EffectiveH):
         self.dtype = env.H.dtype
         self.combine = combine
         self.move_right = move_right
+        self.slices = slices
         self.N = self.LP.get_leg('vR').ind_len * self.W0.get_leg('p0').ind_len * self.RP.get_leg('vL').ind_len
+        self._init_slices()
         if combine:
             self.combine_Heff(env)
 
     @classmethod
-    def from_LP_W0_RP(cls, LP, W0, RP, i0=0, combine=False, move_right=True):
+    def from_LP_W0_RP(cls, LP, W0, RP, i0=0, combine=False, move_right=True, slices=1):
         self = cls.__new__(cls)
         if combine:
             raise NotImplementedError("Shouldn't need this for vumps")
@@ -1120,8 +1280,17 @@ class OneSiteH(EffectiveH):
         self.dtype = LP.dtype
         self.combine = combine
         self.move_right = move_right
+        self.slices = slices
         self.N = self.LP.get_leg('vR').ind_len * self.W0.get_leg('p0').ind_len * self.RP.get_leg('vL').ind_len
+        self._init_slices()
         return self
+
+    def _matvec_with_LP(self, LP, theta):
+        theta = npc.tensordot(LP, theta, axes=['vR', 'vL'])
+        theta = npc.tensordot(self.W0, theta, axes=[['wL', 'p0*'], ['wR', 'p0']])
+        theta = npc.tensordot(theta, self.RP, axes=[['wR', 'vR'], ['wL', 'vL']])
+        theta.ireplace_labels(['vR*', 'vL*'], ['vL', 'vR'])
+        return theta
 
     def matvec(self, theta):
         """Apply the effective Hamiltonian to `theta`.
@@ -1150,11 +1319,10 @@ class OneSiteH(EffectiveH):
                 # 'vL', 'wL', '(p0.vL*)'
                 theta = npc.tensordot(self.LP, theta, axes=[['vR', 'wR'], ['vL', 'wL']])
                 theta.ireplace_labels(['vR*', '(p0.vL*)'], ['vL', '(p0.vR)'])
+        elif self._LP_slices is not None:
+            return self._sliced_matvec(theta, self._matvec_with_LP)
         else:
-            theta = npc.tensordot(self.LP, theta, axes=['vR', 'vL'])
-            theta = npc.tensordot(self.W0, theta, axes=[['wL', 'p0*'], ['wR', 'p0']])
-            theta = npc.tensordot(theta, self.RP, axes=[['wR', 'vR'], ['wL', 'vL']])
-            theta.ireplace_labels(['vR*', 'vL*'], ['vL', 'vR'])
+            theta = self._matvec_with_LP(self.LP, theta)
         theta.itranspose(labels)  # if necessary, transpose
         return theta
 
@@ -1229,6 +1397,7 @@ class OneSiteH(EffectiveH):
             tensors.extend(['LHeff', 'RHeff'])
         for key in tensors:
             getattr(adj, key).itranspose(getattr(self, key).get_leg_labels())
+        adj._init_slices()
         return adj
 
     def update_LP(self, env, i, U=None):
@@ -1278,6 +1447,9 @@ class TwoSiteH(EffectiveH):
     move_right : bool | None
         Whether the the sweep is moving right or left for the next update (or doesn't move).
         Ignored for the :class:`TwoSiteH`.
+    slices : int, optional
+        Number of slices along the ``'vR*'`` leg of `LP` used in :meth:`matvec` to reduce peak
+        transient memory (see :cfg:option:`Sweep.slices`). Cannot be combined with ``combine=True``.
 
     Attributes
     ----------
@@ -1288,6 +1460,8 @@ class TwoSiteH(EffectiveH):
         physical leg for the left site and right site into pipes. This reduces
         the overhead of calculating charge combinations in the contractions,
         but one :meth:`matvec` is formally more expensive, :math:`O(2 d^3 \chi^3 D)`.
+    slices : int
+        See above.
     length : int
         Number of (MPS) sites the effective hamiltonian covers.
     acts_on : list of str
@@ -1307,7 +1481,7 @@ class TwoSiteH(EffectiveH):
     length = 2
     acts_on = ['vL', 'p0', 'p1', 'vR']
 
-    def __init__(self, env, i0, combine=False, move_right=True):
+    def __init__(self, env, i0, combine=False, move_right=True, slices=1):
         self.i0 = i0
         self.LP = env.get_LP(i0)
         self.RP = env.get_RP(i0 + 1)
@@ -1317,14 +1491,24 @@ class TwoSiteH(EffectiveH):
         # 'wL', 'wR', 'p1', 'p1*'
         self.dtype = env.H.dtype
         self.combine = combine
+        self.slices = slices
         self.N = (
             self.LP.get_leg('vR').ind_len
             * self.W0.get_leg('p0').ind_len
             * self.W1.get_leg('p1').ind_len
             * self.RP.get_leg('vL').ind_len
         )
+        self._init_slices()
         if combine:
             self.combine_Heff(env)
+
+    def _matvec_with_LP(self, LP, theta):
+        theta = npc.tensordot(LP, theta, axes=['vR', 'vL'])
+        theta = npc.tensordot(self.W0, theta, axes=[['wL', 'p0*'], ['wR', 'p0']])
+        theta = npc.tensordot(theta, self.W1, axes=[['wR', 'p1'], ['wL', 'p1*']])
+        theta = npc.tensordot(theta, self.RP, axes=[['wR', 'vR'], ['wL', 'vL']])
+        theta.ireplace_labels(['vR*', 'vL*'], ['vL', 'vR'])
+        return theta
 
     def matvec(self, theta):
         """Apply the effective Hamiltonian to `theta`.
@@ -1345,12 +1529,10 @@ class TwoSiteH(EffectiveH):
             theta = npc.tensordot(self.LHeff, theta, axes=['(vR.p0*)', '(vL.p0)'])
             theta = npc.tensordot(theta, self.RHeff, axes=[['wR', '(p1.vR)'], ['wL', '(p1*.vL)']])
             theta.ireplace_labels(['(vR*.p0)', '(p1.vL*)'], ['(vL.p0)', '(p1.vR)'])
+        elif self._LP_slices is not None:
+            return self._sliced_matvec(theta, self._matvec_with_LP)
         else:
-            theta = npc.tensordot(self.LP, theta, axes=['vR', 'vL'])
-            theta = npc.tensordot(self.W0, theta, axes=[['wL', 'p0*'], ['wR', 'p0']])
-            theta = npc.tensordot(theta, self.W1, axes=[['wR', 'p1'], ['wL', 'p1*']])
-            theta = npc.tensordot(theta, self.RP, axes=[['wR', 'vR'], ['wL', 'vL']])
-            theta.ireplace_labels(['vR*', 'vL*'], ['vL', 'vR'])
+            theta = self._matvec_with_LP(self.LP, theta)
         theta.itranspose(labels)  # if necessary, transpose
         # This is where we would truncate. Separate mode from combine?
         return theta
@@ -1424,6 +1606,7 @@ class TwoSiteH(EffectiveH):
             tensors.extend(['LHeff', 'RHeff'])
         for key in tensors:
             getattr(adj, key).itranspose(getattr(self, key).get_leg_labels())
+        adj._init_slices()
         return adj
 
     def update_LP(self, env, i, U=None):
@@ -1465,6 +1648,9 @@ class ZeroSiteH(EffectiveH):
         Environment for contraction ``<psi|H|psi>``.
     i0 : int
         Site index such that `LP` is everything strictly left of `i0`.
+    slices : int, optional
+        Number of slices along the ``'vR*'`` leg of `LP` used in :meth:`matvec` to reduce peak
+        transient memory (see :cfg:option:`Sweep.slices`).
 
     Attributes
     ----------
@@ -1473,6 +1659,8 @@ class ZeroSiteH(EffectiveH):
     acts_on : list of str
         Labels of the state on which `self` acts. NB: class attribute.
         Overwritten by normal attribute, if `combine`.
+    slices : int
+        See above.
     LHeff, RHeff : :class:`~tenpy.linalg.np_conserved.Array`
         Only set if :attr:`combine`, and only one of them depending on :attr:`move_right`.
         If `move_right` was True, `LHeff` is set with labels ``'(vR*.p0)', 'wR', '(vR.p0*)'``
@@ -1485,22 +1673,32 @@ class ZeroSiteH(EffectiveH):
     length = 0
     acts_on = ['vL', 'vR']
 
-    def __init__(self, env, i0):
+    def __init__(self, env, i0, slices=1):
         self.i0 = i0
         self.LP = env.get_LP(i0)
         self.RP = env.get_RP(i0 - 1)
         self.dtype = env.H.dtype
+        self.slices = slices
         self.N = self.LP.get_leg('vR').ind_len * self.RP.get_leg('vL').ind_len
+        self._init_slices()
 
     @classmethod
-    def from_LP_RP(cls, LP, RP, i0=0):
+    def from_LP_RP(cls, LP, RP, i0=0, slices=1):
         self = cls.__new__(cls)
         self.i0 = i0
         self.LP = LP.itranspose(['vR*', 'wR', 'vR'])
         self.RP = RP.itranspose(['wL', 'vL', 'vL*'])
         self.dtype = LP.dtype
+        self.slices = slices
         self.N = LP.get_leg('vR').ind_len * RP.get_leg('vL').ind_len
+        self._init_slices()
         return self
+
+    def _matvec_with_LP(self, LP, theta):
+        theta = npc.tensordot(LP, theta, axes=['vR', 'vL'])
+        theta = npc.tensordot(theta, self.RP, axes=[['wR', 'vR'], ['wL', 'vL']])
+        theta.ireplace_labels(['vR*', 'vL*'], ['vL', 'vR'])
+        return theta
 
     def matvec(self, theta):
         """Apply the effective Hamiltonian to `theta`.
@@ -1516,10 +1714,10 @@ class ZeroSiteH(EffectiveH):
             Product of `theta` and the effective Hamiltonian.
 
         """
+        if self._LP_slices is not None:
+            return self._sliced_matvec(theta, self._matvec_with_LP)
         labels = theta.get_leg_labels()
-        theta = npc.tensordot(self.LP, theta, axes=['vR', 'vL'])
-        theta = npc.tensordot(theta, self.RP, axes=[['wR', 'vR'], ['wL', 'vL']])
-        theta.ireplace_labels(['vR*', 'vL*'], ['vL', 'vR'])
+        theta = self._matvec_with_LP(self.LP, theta)
         theta.itranspose(labels)  # if necessary, transpose
         return theta
 
@@ -1534,6 +1732,7 @@ class ZeroSiteH(EffectiveH):
         adj = copy.copy(self)
         adj.LP = self.LP.conj().ireplace_label('wR*', 'wR').itranspose(self.LP.get_leg_labels())
         adj.RP = self.RP.conj().ireplace_label('wL*', 'wL').itranspose(self.RP.get_leg_labels())
+        adj._init_slices()
         return adj
 
 

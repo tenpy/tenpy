@@ -1,0 +1,5 @@
+- Add the option :cfg:option:`Sweep.slices` (and ``slices`` argument on
+  :class:`~tenpy.algorithms.mps_common.ZeroSiteH`, :class:`~tenpy.algorithms.mps_common.OneSiteH`,
+  and :class:`~tenpy.algorithms.mps_common.TwoSiteH`) to evaluate ``matvec`` in zero-copy slices
+  along the ``'vR*'`` leg of ``LP`` when ``combine=False``, reducing transient peak memory during
+  DMRG, VUMPS, and TDVP without extra FLOPs.
