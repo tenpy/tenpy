@@ -65,6 +65,8 @@ class SchwingerModel(CouplingMPOModel):
     default_lattice = 'Chain'
     force_default_lattice = True
 
+    coupling_defaults = dict(x=1.0, mu=0.0, l=0.0)
+
     def init_sites(self, model_params):
         """Define the local Hilbert space and operators; required by :class:`CouplingMPOModel`.
 
@@ -88,9 +90,9 @@ class SchwingerModel(CouplingMPOModel):
     def init_terms(self, model_params: dict):
         """Add the onsite and coupling terms to the model to build the Hamiltonian."""
         # Read out parameters
-        x = model_params.get('x', 0.0, 'real_or_array')
-        mu = model_params.get('mu', 0.0, 'real_or_array')
-        l = model_params.get('l', 0.0, 'real_or_array')
+        x = model_params.get('x', expect_type='real_or_array')
+        mu = model_params.get('mu', expect_type='real_or_array')
+        l = model_params.get('l', expect_type='real_or_array')
 
         N = self.lat.N_sites
 
