@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 
 __all__ = ['Config', 'asConfig', 'load_yaml_with_py_eval']
 
+UNDEFINED = object()
+
 
 class Config(MutableMapping):
     """Dict-like wrapper class for parameter/configuration dictionaries.
@@ -250,7 +252,7 @@ class Config(MutableMapping):
     def keys(self):
         return self.options.keys()
 
-    def get(self, key, default, expect_type=None):
+    def get(self, key, default=UNDEFINED, expect_type=None):
         """Find the value of `key`; really more like `setdefault` of a :class:`dict`.
 
         If no value is set, return `default` and set the value of `key` to `default` internally.
@@ -280,6 +282,8 @@ class Config(MutableMapping):
 
         """
         use_default = key not in self.options.keys()
+        if use_default and default is UNDEFINED:
+            raise KeyError(f'Key "{key}" not found and no default given.')
         val = self.options.setdefault(key, default)  # get & set default if not existent
         self.log(key, 'reading', use_default)
         self.unused.discard(key)  # (does nothing if key not in set)
@@ -416,7 +420,7 @@ class Config(MutableMapping):
                 warnings.warn(msg, stacklevel=3)
                 self.unused.discard(key)  # have already warned now -> consider it "used"
 
-    def any_nonzero(self, keys, log_msg=None):
+    def any_nonzero(self, keys, log_msg=None, assume_zero: bool = None):
         """Check for any non-zero or non-equal entries in some parameters.
 
         Parameters
@@ -424,9 +428,12 @@ class Config(MutableMapping):
         keys : list of {key | tuple of keys}
             For a single key, check ``self[key]`` for non-zero entries.
             For a tuple of keys, all the ``self[key]`` have to be equal (as numpy arrays).
-            It is assumed that the default values for the keys are 0!
         log_msg : None | str
             If not None, `logger.debug` this message with the reason if `True` is returned.
+        assume_zero : bool
+            If we should assume that undefined keys have default value 0.
+            For backwards compatibility, if ``None`` (default) is equivalent to ``True``.
+            Otherwise, unspecified values can not be compared and result in a ``KeyError``.
 
         Returns
         -------
@@ -436,10 +443,24 @@ class Config(MutableMapping):
             or if any of the entries for a tuple of `keys`
 
         """
+        if assume_zero is None:
+            msg = (
+                'The default behavior of any_nonzero will change in the future. '
+                'Explicitly put assume_zero=True to retain the old behavior.'
+            )
+            warnings.warn(msg, stacklevel=2)
+            assume_zero = True
+
         for k in keys:
             if isinstance(k, tuple):
                 if len(k) == 0:
                     raise ValueError('got empty tuple, nothing to compare')
+
+                if not assume_zero:
+                    undefined = [str(k0) for k0 in k if k0 not in self.keys()]
+                    if undefined:
+                        raise KeyError(', '.join(undefined))
+
                 # check equality
                 nonzero = [self.has_nonzero(k0) for k0 in k]
                 if not any(nonzero):
@@ -456,6 +477,8 @@ class Config(MutableMapping):
                             logger.debug('%s: %r and %r have different entries', log_msg, k, k1)
                         return True
             else:
+                if not assume_zero and k not in self.keys():
+                    raise KeyError(str(k))
                 if self.has_nonzero(k):
                     if log_msg is not None:
                         logger.debug('%s: %r as nonzero entries', log_msg, k)

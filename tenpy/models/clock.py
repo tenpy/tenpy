@@ -49,7 +49,19 @@ class ClockModel(CouplingMPOModel):
             Couplings as defined for the Hamiltonian above.
             Defaults to ``J=g=1``.
 
+    Notes
+    -----
+    The parameter ``q`` is required; the default couplings are:
+
+    >>> model = tenpy.models.clock.ClockModel({'q': 3})
+    >>> for name in ['J', 'g']:
+    ...     print(f'{name} : {model.options[name]}')
+    J : 1.0
+    g : 1.0
+
     """
+
+    coupling_defaults = dict(J=1.0, g=1.0)
 
     def init_sites(self, model_params):
         conserve = model_params.get('conserve', 'Z', str)
@@ -63,8 +75,8 @@ class ClockModel(CouplingMPOModel):
         return ClockSite(q=q, conserve=conserve, sort_charge=sort_charge)
 
     def init_terms(self, model_params):
-        J = np.asarray(model_params.get('J', 1.0, 'real_or_array'))
-        g = np.asarray(model_params.get('g', 1.0, 'real_or_array'))
+        J = np.asarray(model_params.get('J', expect_type='real_or_array'))
+        g = np.asarray(model_params.get('g', expect_type='real_or_array'))
         for u in range(len(self.lat.unit_cell)):
             self.add_onsite(-g, u, 'Z', plus_hc=True)
         for u1, u2, dx in self.lat.pairs['nearest_neighbors']:

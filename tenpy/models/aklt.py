@@ -30,10 +30,16 @@ class AKLTChain(NearestNeighborModel, MPOModel):
         H = J \sum_i 2* P^{S=2}_{i,i+1} + const
           = J \sum_i (\vec{S}_i \cdot \vec{S}_{i+1}
                      +\frac{1}{3} (\vec{S}_i \cdot \vec{S}_{i+1})^2)
+
+    The default coupling is:
+
+    >>> model = tenpy.models.aklt.AKLTChain({})
+    >>> print(f'J : {model.options["J"]}')
+    J : 1.0
     """
 
     def __init__(self, model_params):
-        model_params = asConfig(model_params, 'AKLTModel')
+        self.options = model_params = asConfig(model_params, 'AKLTModel')
         L = model_params.get('L', 2, int)
         conserve = model_params.get('conserve', 'Sz', str)
         if conserve == 'best':

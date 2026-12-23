@@ -25,6 +25,7 @@ class AnisotropicSpin1Chain(CouplingMPOModel, NearestNeighborModel):
 
     default_lattice = Chain
     force_default_lattice = True
+    coupling_defaults = dict(J=1.0, B=0.0, D=0.0)
 
     def init_sites(self, model_params):
         conserve = model_params.get('conserve', 'best')
@@ -35,9 +36,9 @@ class AnisotropicSpin1Chain(CouplingMPOModel, NearestNeighborModel):
         return SpinSite(S=1.0, conserve=None, sort_charge=sort_charge)
 
     def init_terms(self, model_params):
-        J = model_params.get('J', 1.0)
-        B = model_params.get('B', 0.0)
-        D = model_params.get('D', 0.0)
+        J = model_params.get('J')
+        B = model_params.get('B')
+        D = model_params.get('D')
 
         for u1, u2, dx in self.lat.pairs['nearest_neighbors']:
             self.add_coupling(J / 2.0, u1, 'Sp', u2, 'Sm', dx, plus_hc=True)

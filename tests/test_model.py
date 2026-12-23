@@ -436,13 +436,15 @@ def test_CouplingModel_exponentially_decaying_coupling(use_fermions, add_hc, bc,
 
 
 class MyMod(model.CouplingMPOModel, model.NearestNeighborModel):
+    coupling_defaults = dict(x=1.0, y=0.25)
+
     def init_sites(self, model_params):
         conserve = model_params.get('conserve', 'parity')
         return tenpy.networks.site.SpinHalfSite(conserve, True)
 
     def init_terms(self, model_params):
-        x = model_params.get('x', 1.0)
-        y = model_params.get('y', 0.25)
+        x = model_params.get('x')
+        y = model_params.get('y')
         self.add_onsite_term(y, 0, 'Sz')
         self.add_local_term(y, [('Sz', [4, 0])])
         self.add_coupling_term(x, 0, 1, 'Sx', 'Sx')
@@ -742,6 +744,8 @@ def test_model_plus_hc(which_site, which_ops, op_string, L=6):
 
 
 class DisorderedLatticeModel(model.CouplingMPOModel):
+    coupling_defaults = dict(J=1.0)
+
     def init_sites(self, model_params):
         conserve = model_params.get('conserve', 'parity')
         return tenpy.networks.site.SpinHalfSite(conserve, sort_charge=True)
@@ -754,7 +758,7 @@ class DisorderedLatticeModel(model.CouplingMPOModel):
         return lat
 
     def init_terms(self, model_params):
-        J = model_params.get('J', 1.0)
+        J = model_params.get('J')
         for u1, u2, dx in self.lat.pairs['nearest_neighbors']:
             dist = self.lat.distance(u1, u2, dx)
             self.add_coupling(J / dist, u1, 'Sz', u2, 'Sz', dx)
@@ -810,6 +814,8 @@ def test_fixes_511(L=6, t=1.234, tp=2.54):
     class TTprimeSpinfulChain(model.CouplingMPOModel):
         """Spin-1/2 fermions on a 1D chain with NN hopping t and NNN hopping t'."""
 
+        coupling_defaults = dict(t=1.0, tp=0.0, mu=0.0, U=0.0)
+
         def init_sites(self, p):
             # conserve total N and Sz; degenerate spin DOF
             return tenpy.networks.site.SpinHalfFermionSite(cons_N=None, cons_Sz=None)
@@ -817,10 +823,10 @@ def test_fixes_511(L=6, t=1.234, tp=2.54):
         # CouplingMPOModel already defaults to a Chain lattice with length p['L'].
 
         def init_terms(self, p):
-            t = float(p.get('t', 1.0))  # NN hopping
-            tp = float(p.get('tp', 0.0))  # NNN hopping
-            mu = float(p.get('mu', 0.0))  # chemical potential
-            U = float(p.get('U', 0.0))  # onsite Hubbard U (optional)
+            t = float(p.get('t'))  # NN hopping
+            tp = float(p.get('tp'))  # NNN hopping
+            mu = float(p.get('mu'))  # chemical potential
+            U = float(p.get('U'))  # onsite Hubbard U (optional)
 
             # onsite: -mu * (n_up + n_down) + U * n_up n_down
             self.add_onsite(-mu, 0, 'Ntot')

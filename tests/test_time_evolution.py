@@ -329,16 +329,18 @@ def test_time_methods(algorithm):
 
 
 class RabiOscillations(CouplingMPOModel, NearestNeighborModel):
+    coupling_defaults = dict(time=0.0, omega0=1.0, omega1=1.0, omega=1.0)
+
     def init_sites(self, model_params):
         site = SpinHalfSite(conserve=None)
         site.add_op('P1', -0.5 * (site.Sigmaz - site.Id))
         return site
 
     def init_terms(self, model_params):
-        t = model_params.get('time', 0.0)
-        omega0 = model_params.get('omega0', 1.0)
-        omega1 = model_params.get('omega1', 1.0)
-        omega = model_params.get('omega', 1.0)
+        t = model_params.get('time')
+        omega0 = model_params.get('omega0')
+        omega1 = model_params.get('omega1')
+        omega = model_params.get('omega')
         self.add_onsite(-0.5 * omega0, 0, 'Sigmaz')
         self.add_onsite(-0.5 * omega1 * np.cos(omega * t), 0, 'Sigmax')
         self.add_onsite(+0.5 * omega1 * np.sin(omega * t), 0, 'Sigmay')
