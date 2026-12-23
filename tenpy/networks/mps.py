@@ -2692,7 +2692,8 @@ class MPS(BaseMPSExpectationValue):
             local_psi = local_psi.copy()
             argsort = np.argsort(ind_map)
             if not np.all(argsort == np.arange(len(argsort))):
-                local_psi.permute_sites(argsort)
+                # permute_sites(perm) moves site `j` to `perm[j]`, so we need the inverse of argsort
+                local_psi.permute_sites(inverse_permutation(argsort))
                 ind_map = [ind_map[i] for i in argsort]
             local_psi.convert_form('B')
             triv_leg = npc.LegCharge(chinfo, [0, 1], [chinfo.make_valid()])  # trivial leg
