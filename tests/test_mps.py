@@ -200,6 +200,14 @@ def test_from_mps_covering():
         ),
     )
 
+    # check an index_map which is a cyclic permutation (i.e. not its own inverse)
+    psi_uud = mps.MPS.from_product_state([spin] * 3, ['up', 'up', 'down'], unit_cell_width=3)
+    for index_map in [(1, 2, 0), (2, 0, 1), (2, 1, 0), (0, 2, 1)]:
+        psi = mps.MPS.from_product_mps_covering([psi_uud], [index_map], bc='finite', unit_cell_width=3)
+        expect_Sz = np.zeros(3)
+        expect_Sz[list(index_map)] = [0.5, 0.5, -0.5]  # site j of psi_uud ends up at index_map[j]
+        npt.assert_almost_equal(psi.expectation_value('Sz'), expect_Sz)
+
     # this code is also an example in MPS.from_product_mps_covering
     ferm = site.FermionSite(conserve='N')
     lat = MultiSpeciesLattice(Square(4, 2, None), [ferm] * 2, ['up', 'down'])
