@@ -13,7 +13,8 @@ from .hdf5_io import find_global
 
 __all__ = ['Listener', 'EventHandler']
 
-Listener = namedtuple('Listener', 'listener_id, callback, priority, extra_kwargs')
+# Data pickled with TeNPy <= 0.9.0 has no `extra_kwargs`, so it needs a default; see EventHandler.__setstate__
+Listener = namedtuple('Listener', 'listener_id, callback, priority, extra_kwargs', defaults=(None,))
 
 
 class EventHandler:
@@ -110,6 +111,15 @@ class EventHandler:
         self.arg_descr = arg_descr
         self.listeners = []
         self._id_counter = 0
+
+    def __setstate__(self, state):
+        """Restore from pickle or HDF5, including data saved with TeNPy <= 0.9.0."""
+        self.__dict__.update(state)
+        for i, listener in enumerate(self.listeners):
+            # Old listeners have no `extra_kwargs`: pickle fills in the default ``None``,
+            # but loading from HDF5 bypasses ``Listener.__new__`` and gives only 3 entries.
+            if len(listener) < 4 or listener.extra_kwargs is None:
+                self.listeners[i] = Listener(*listener[:3], extra_kwargs={})
 
     def copy(self):
         """Make a (shallow) copy."""
