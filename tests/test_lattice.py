@@ -372,3 +372,22 @@ def test_reciprocal_basis_and_BZ(name):
         assert matches or matches_rolled
     else:
         assert np.allclose(lat.BZ.vertices, lat.BZ.order_vertices(vertices))
+
+
+@pytest.mark.parametrize('Lx, Ly', [(3, 3), (2, 4)])
+def test_honeycomb_BZ_reduce_fft_grid(Lx, Ly):
+    lat = lattice.Honeycomb(Lx, Ly, None)
+    b1, b2 = lat.reciprocal_basis
+    kx = b1 * np.fft.fftshift(np.fft.fftfreq(Lx)).reshape(-1, 1)
+    ky = b2 * np.fft.fftshift(np.fft.fftfreq(Ly)).reshape(-1, 1)
+    k = kx[:, None, :] + ky[None, :, :]
+
+    reduced = lat.BZ.reduce_points(k)
+
+    assert reduced.shape == k.shape
+    equations = lat.BZ.hull.equations
+    distances = reduced @ equations[:, :-1].T + equations[:, -1]
+    assert np.all(distances <= 1.0e-12)
+    shifts = (k - reduced) @ np.linalg.inv(lat.reciprocal_basis)
+    # shifts must be integers
+    npt.assert_allclose(shifts, np.round(shifts), atol=1.0e-12)
