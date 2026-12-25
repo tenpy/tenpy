@@ -67,11 +67,6 @@ def test_import_from_datadir(fn):
         data_expected = io_test.gen_example_data('0.4.0')
 
     io_test.assert_equal_data(data, data_expected)
-
-    if io_test.parse_version('0.8.0') <= version <= io_test.parse_version('0.9.0'):
-        with pytest.raises(ValueError, match='not enough values to unpack'):
-            io_test.assert_event_handler_example_works(data)
-        pytest.xfail()
     io_test.assert_event_handler_example_works(data)
 
 
