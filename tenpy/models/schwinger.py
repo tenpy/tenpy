@@ -1,4 +1,4 @@
-r"""Implementation of the Schwinger Model (1+1D QED)
+r"""The Schwinger Model for 1+1D QED.
 
 Formulated in a staggered Kogut-Susskind fermion formation :cite:`banks1976`.
 
@@ -7,19 +7,30 @@ and strong interaction dynamics in a lattice gauge theory.
 """
 # Copyright (C) TeNPy Developers, Apache license
 
-from .model import CouplingMPOModel
+import numpy as np
+
 from ..networks.site import SpinHalfSite
+from .model import CouplingMPOModel
 
 __all__ = ['SchwingerModel']
 
+
 class SchwingerModel(CouplingMPOModel):
-    r"""The Hamiltonian reads:
+    r"""The Schwinger Model for 1+1D QED, formulated on a finite chain of spin-1/2 sites.
+
+    The Hamiltonian reads:
 
     .. math ::
 
         H = x \sum_{n=0}^{N-2} [\sigma_n^+  \sigma_{n+1}^- + \sigma_n^- \sigma_{n+1}^+]
             + \frac{\mu}{2} \sum_{n=0}^{N-1} [1 + (-1)^n \sigma_n^z]
             + \sum_{n=0}^{N-2} \left[ l + \frac{1}{2} \sum_{k=0}^n ((-1)^k + \sigma_k^z) \right]^2
+            - E_\texttt{offset}
+
+    where we have added a constant energy offset that is not part of the original Hamiltonian.
+    It is chosen such that after expansion of the terms (see notes below) we
+    have no constant term left. It is available as :attr:`E_offset` if you need to recover
+    absolute energies of the original Hamiltonian.
 
     Given a lattice spacing :math:`a`, coupling :math:`g`, background electric field :math:`l`, and
     fermion mass :math:`m`, the dimensionless parameters can be expressed as:
@@ -28,6 +39,15 @@ class SchwingerModel(CouplingMPOModel):
 
         x = \frac{1}{a^2 g^2} \qquad
         \mu = \frac{2m}{g^2 a}
+
+    .. warning ::
+        The Hamiltonian includes (almost) all-to-all couplings via the electric field term
+        (bracket squared), which makes the MPO bond dimension grow with system size
+
+    .. note ::
+        The model as given above only makes sense on a finite chain.
+        For approaches to 1+1D QED on an infinite chain, see :arxiv:`1312.6654`, which studies a
+        different lattice model, retaining the gauge degrees of freedom explicitly.
 
     Parameters
     ----------
@@ -39,31 +59,51 @@ class SchwingerModel(CouplingMPOModel):
     .. cfg:config :: SchwingerModel
         :include: CouplingMPOModel
 
-        L : int
-            Length of the chain.
-
         conserve : 'best' | 'Sz' | 'parity' | None
             What should be conserved. Defaults to ``'best'``, which maps
             to ``'Sz'``, which corresponds to conservation of total
             fermion number relative to the staggered vacuum.
             See :class:`~tenpy.networks.site.SpinHalfSite`.
-
         sort_charge : bool
             Whether to sort by charges of physical legs. Defaults to ``True``.
+        x, mu, l : float | array
+            Coupling as defined for the Hamiltonian above.
+            By default, all couplings are zero.
 
-        x : float | array
-            Dimensionless hopping coupling.
+    Notes
+    -----
+    The default couplings are:
 
-        mu : float | array
-            Dimensionless fermion mass.
+    >>> model = tenpy.models.schwinger.SchwingerModel({})
+    >>> for name in ['x', 'mu', 'l']:
+    ...     print(f'{name} : {model.options[name]}')
+    x: 0.0
+    mu : 0.0
+    l : 0.0
 
-        l : float | array
-            Background electric field.
+    For implementation purposes, the Hamiltonian is rewritten as
+
+    .. math ::
+        H = \sum_{n=0}^{N-2} x [\sigma_n^+  \sigma_{n+1}^- + \sigma_n^- \sigma_{n+1}^+]
+            + \sum_{n=0}^{N-2} \sum_{d=1}^{N-1-n} v_{n,d} \sigma_n^z \sigma_{n+d}^z
+            + \sum_{n=0}^{N-1} h_n \sigma_n^z
+
+    where
+
+    .. math ::
+        h_n &= \frac{\mu}{2}(1 - 2p_n) + l(N - 1 - n) + \frac{N - n - p_N - p_n}{4}, \\
+        v_{n,d} &= \frac{N - 1 - n - d}{2}, \\
+        E_\texttt{offset} &= \frac{\mu N}{2} + (N - 1)l^2
+            + \frac{N - p_N}{2}\left(l + \frac{1}{4}\right)
+            + \frac{N(N - 1)}{8}.
+
+    where we write :math:`p_j = \delta_{j,\mathrm{odd}} = j \bmod 2` for the parity of an index `j`.
 
     """
 
     default_lattice = 'Chain'
     force_default_lattice = True
+    coupling_defaults = dict(x=0.0, mu=0.0, l=0.0)
 
     def init_sites(self, model_params):
         """Define the local Hilbert space and operators; required by :class:`CouplingMPOModel`.
@@ -85,50 +125,27 @@ class SchwingerModel(CouplingMPOModel):
             conserve = 'Sz'
         return SpinHalfSite(conserve=conserve, sort_charge=sort_charge)  # use predefined Site
 
-    def init_terms(self, model_params: dict):
+    def init_terms(self, model_params):
         """Add the onsite and coupling terms to the model to build the Hamiltonian."""
+        if self.lat.boundary_conditions != ['open']:
+            raise ValueError('SchwingerModel is only defined for open boundary conditions.')
+
         # Read out parameters
-        x = model_params.get('x', 0.0, 'real_or_array')
-        mu = model_params.get('mu', 0.0, 'real_or_array')
-        l = model_params.get('l', 0.0, 'real_or_array')
+        x = model_params.get('x', expect_type='real')
+        mu = model_params.get('mu', expect_type='real')
+        ell = model_params.get('l', expect_type='real')
 
         N = self.lat.N_sites
+        p_N = N % 2
+        n = np.arange(N)
+        p_n = n % 2
+        h_n = 0.5 * mu * (1 - 2 * p_n) + ell * (N - 1 - n) + (N - n - p_N - p_n) / 4
+        u1 = u2 = u = 0  # chain -> 1-site unit cell -> all allowed u are 0
 
-        # Note: all Sz are multiplied by 2 because Sz = \sigma_z / 2
-
-        # Hopping term:
-        #   x \sum_{n=0}^{N-2} [\sigma_n^+  \sigma_{n+1}^- + \sigma_n^- \sigma_{n+1}^+]
-        for u1, u2, dx in self.lat.pairs['nearest_neighbors']:
-            self.add_coupling(x, u1, 'Sp', u2, 'Sm', dx, plus_hc=True)
-
-        # Staggered mass non-constant term:
-        #   \frac{\mu}{2} \sum_{n=0}^{N-1} (-1)^n \sigma_n^z
-        for n in range(N):
-            self.add_onsite_term(mu * (-1) ** n, n, 'Sz')
-
-        # Electric field term, non-constant part:
-        #   \sum_{n=0}^{N-2} [l + \frac{1}{2} \sum_{k=0}^n ((-1)^k + \sigma_k^z)]^2
-        for n in range(N - 1):  # Sum from 0 to N-2 inclusive
-            for k in range(n + 1):  # Sum from 0 to n inclusive
-                self.add_onsite_term(2 * l, k, 'Sz')
-                # Square sum term
-                self.add_onsite_term((-1) ** k, k, 'Sz')
-                for m in range(k + 1, n + 1):
-                    self.add_onsite_term((-1) ** k, m, 'Sz')
-                    self.add_onsite_term((-1) ** m, k, 'Sz')
-                    self.add_coupling_term(2, k, m, 'Sz', 'Sz')
-
-        # Background field and other constant terms
-        # Could be solved analytically to improve performance
-        c = 0
-        for n in range(N):
-            c += mu * 0.5
-        for n in range(N - 1):  # Sum from 0 to N-2 inclusive
-            c += l**2
-            for k in range(n + 1):  # Sum from 0 to n inclusive
-                c += l * (-1) ** k
-                # Square sum term
-                c += 0.5
-                for m in range(k + 1, n + 1):
-                    c += 0.5 * (-1) ** (k + m)
-        self.add_onsite_term(c, 0, 'Id')
+        self.E_offset = mu * N / 2 + (N - 1) * ell**2 + 0.5 * (N - p_N) * (ell + 0.25) + N * (N - 1) / 8
+        self.add_coupling(x, 0, 'Sp', u2, 'Sm', dx=1, plus_hc=True)
+        for dx in range(1, N):
+            num_terms = N - dx
+            v_nd = 0.5 * (N - 1 - n[:num_terms] - dx)
+            self.add_coupling(v_nd, u1, 'Sigmaz', u2, 'Sigmaz', dx)
+        self.add_onsite(h_n, u, 'Sigmaz')

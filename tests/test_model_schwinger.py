@@ -12,6 +12,11 @@ from tenpy.models import SchwingerModel
 @pytest.mark.parametrize(
     'L,x,mu,l,conserve',
     [
+        (3, 0, 0, 0, None),
+        (3, 1.0, 0, 0, None),
+        (4, 1.0, 0, 0, None),
+        (4, 0, 1.0, 0, None),
+        (4, 0, 0, 1.0, None),
         (4, 1.0, 1.0, -1.0, None),
         (8, 10.0, 2.0, -1.0, 'Sz'),
     ],
@@ -28,13 +33,18 @@ def test_schwinger_full_hamiltonian(L, x, mu, l, conserve):
         )
     )
     expected = build_full_hamiltonian(L, x, mu, l)
-    actual = get_numpy_Hamiltonian(model)
+    actual = get_numpy_Hamiltonian(model) + model.E_offset * np.eye(2**L)
     np.testing.assert_allclose(actual, expected, atol=1e-12)
 
 
 @pytest.mark.parametrize('conserve', ['best', 'Sz', 'parity', None])
 @pytest.mark.parametrize('bc_MPS', ['finite', 'infinite'])
 def test_schwinger_general(conserve, bc_MPS):
+    if bc_MPS == 'infinite':
+        with pytest.raises(ValueError, match='SchwingerModel is only defined for open boundary conditions.'):
+            SchwingerModel(dict(bc_MPS=bc_MPS))
+        return  # error is expected behavior
+
     check_general_model(
         SchwingerModel,
         dict(L=4, x=1.0, mu=0.7, l=0.3, bc_MPS=bc_MPS, conserve=conserve),
@@ -43,7 +53,7 @@ def test_schwinger_general(conserve, bc_MPS):
 
 
 def build_full_hamiltonian(L, x, mu, l):
-    I = np.eye(2, dtype=float)
+    s0 = np.eye(2, dtype=float)
     sp = np.array([[0, 1], [0, 0]], dtype=float)
     sm = np.array([[0, 0], [1, 0]], dtype=float)
     sz = np.array([[1, 0], [0, -1]], dtype=float)
@@ -60,18 +70,16 @@ def build_full_hamiltonian(L, x, mu, l):
     Sz = []
 
     for i in range(L):
-        ops = [I] * L
-
+        ops = [s0] * L
         ops[i] = sp
         Sp.append(kron_operators(ops))
-
         ops[i] = sm
         Sm.append(kron_operators(ops))
-
         ops[i] = sz
         Sz.append(kron_operators(ops))
 
     dim = 2**L
+    Id = np.eye(dim)
     H = np.zeros((dim, dim), dtype=float)
 
     # 1. Kinetic / hopping term
@@ -80,13 +88,13 @@ def build_full_hamiltonian(L, x, mu, l):
 
     # 2. Mass term
     for n in range(L):
-        H += (mu / 2) * (np.eye(dim) + (-1) ** n * Sz[n])
+        H += (mu / 2) * (Id + (-1) ** n * Sz[n])
 
     # 3. Electric field term
     E = l * np.eye(dim)
 
     for n in range(L - 1):
-        E = E + 0.5 * (((-1) ** n) * np.eye(dim) + Sz[n])
+        E = E + 0.5 * (((-1) ** n) * Id + Sz[n])
         H += E @ E
 
     return H
