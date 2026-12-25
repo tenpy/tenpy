@@ -443,6 +443,16 @@ def test_apply_mpo(method):
     assert abs(Eexp - Eapply3) < 1e-5
 
 
+@pytest.mark.parametrize('method', ['variational', 'variationalQR'])
+def test_apply_mpo_explicit_plus_hc(method):
+    L = 5
+    M = SpinChain(dict(L=L, hz=0.5, bc_MPS='finite', conserve=None, explicit_plus_hc=True))
+    assert M.H_MPO.explicit_plus_hc
+    psi = random_MPS(L, 2, 4)
+    with pytest.raises(NotImplementedError, match='explicit_plus_hc'):
+        M.H_MPO.apply(psi, {'compression_method': method})
+
+
 def test_MPOTransferMatrix(eps=1.0e-13):
     s = spin_half
     # exponential decay in Sz term to make it harder
