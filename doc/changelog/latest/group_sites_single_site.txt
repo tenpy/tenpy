@@ -1,0 +1,3 @@
+- Fix :meth:`~tenpy.networks.mps.MPS.group_sites` if a group has only a single site,
+  e.g. the last one for ``n=2`` and odd ``L``. Before, it silently resulted in a wrong state,
+  because :meth:`~tenpy.networks.mps.MPS.get_theta` ignored `formL` and `formR` for ``n=1``.
