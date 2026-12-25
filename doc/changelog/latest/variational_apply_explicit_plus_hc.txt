@@ -1,0 +1,3 @@
+- Raise a ``NotImplementedError`` in :class:`~tenpy.algorithms.mps_common.VariationalApplyMPO` and its subclasses
+  if the MPO has ``explicit_plus_hc=True``. Before, :meth:`tenpy.networks.mpo.MPO.apply` with ``compression_method``
+  ``'variational'`` or ``'variationalQR'`` could silently result in a wrong state.
