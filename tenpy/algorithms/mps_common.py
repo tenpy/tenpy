@@ -2468,6 +2468,9 @@ class VariationalApplyMPO(VariationalCompression):
             Ignored.
 
         """
+        if U_MPO.explicit_plus_hc:
+            # `make_eff_H` would add the h.c. of the effective H, which is wrong for `bra` != `ket`
+            raise NotImplementedError("Can't use explicit_plus_hc with VariationalApplyMPO")
         if resume_data is None:
             resume_data = {}
         init_env_data = resume_data.get('init_env_data', {})
