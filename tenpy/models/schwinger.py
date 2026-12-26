@@ -77,7 +77,7 @@ class SchwingerModel(CouplingMPOModel):
     >>> model = tenpy.models.schwinger.SchwingerModel({})
     >>> for name in ['x', 'mu', 'l']:
     ...     print(f'{name} : {model.options[name]}')
-    x: 0.0
+    x : 0.0
     mu : 0.0
     l : 0.0
 
