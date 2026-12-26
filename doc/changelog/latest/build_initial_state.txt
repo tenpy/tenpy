@@ -1,0 +1,2 @@
+- Fix :func:`~tenpy.networks.mps.build_initial_state` for python 3.11 and newer.
+  It raised a ``TypeError``, because ``random.sample`` no longer accepts a set.

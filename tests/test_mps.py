@@ -957,6 +957,12 @@ def test_extract_segment():
     assert np.allclose(seg2_vals, orig_vals[first2 : last2 + 1])
 
 
+def test_build_initial_state():
+    state = mps.build_initial_state(6, [0, 1, 2], [1.0 / 3, 2.0 / 3, 0.0], seed=123)
+    assert sorted(state) == [0, 0, 1, 1, 1, 1]
+    assert state == mps.build_initial_state(6, [0, 1, 2], [1.0 / 3, 2.0 / 3, 0.0], seed=123)
+
+
 def test_InitialStateBuilder():
     s0 = site.SpinHalfSite('Sz', sort_charge=True)
     lat = Chain(10, s0, bc_MPS='finite')
