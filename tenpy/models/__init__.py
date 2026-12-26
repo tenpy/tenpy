@@ -34,6 +34,7 @@ All other modules in this folder contain model classes derived from these base c
     mixed_xk
     clock
     pxp
+    schwinger
 """
 # Copyright (C) TeNPy Developers, Apache license
 
@@ -66,6 +67,7 @@ from .mixed_xk import *
 from .model import *
 from .molecular import *
 from .pxp import *
+from .schwinger import *
 from .spins import *
 from .spins_nnn import *
 from .tf_ising import *
@@ -91,4 +93,5 @@ __all__ = [
     *mixed_xk.__all__,
     *clock.__all__,
     *pxp.__all__,
+    *schwinger.__all__,
 ]

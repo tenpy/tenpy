@@ -1,0 +1,1 @@
+- Added the :class:`~tenpy.models.SchwingerModel` implementation to the list of available models to use.
