@@ -4,6 +4,7 @@ import pytest
 from test_model import check_general_model
 
 from tenpy.algorithms import dmrg
+from tenpy.algorithms.exact_diag import ExactDiag
 from tenpy.models.fermions_spinless import FermionModel
 from tenpy.models.hubbard import FermiHubbardModel
 from tenpy.models.mixed_xk import HubbardMixedXKSquare, SpinlessMixedXKSquare
@@ -13,6 +14,38 @@ from tenpy.networks.mps import MPS
 @pytest.mark.parametrize('model_class', [SpinlessMixedXKSquare, HubbardMixedXKSquare])
 def test_MixedXKModel_general(model_class):
     check_general_model(model_class, dict(Lx=2, Ly=3, bc_MPS='infinite'))
+
+
+@pytest.mark.parametrize('conserve_k', [True, False])
+@pytest.mark.parametrize(
+    'model_class, params, ring_order',
+    [
+        (SpinlessMixedXKSquare, dict(Lx=2, Ly=4, t=1.0, V=0.7), [2, 0, 1, 3]),
+        (SpinlessMixedXKSquare, dict(Lx=2, Ly=4, t=1.0, V=0.7), [1, 2, 3, 0]),
+        (HubbardMixedXKSquare, dict(Lx=1, Ly=4, t=1.0, U=0.7), [0, 2, 4, 6, 1, 3, 5, 7]),
+    ],
+)
+def test_ring_order(model_class, params, ring_order, conserve_k):
+    params = dict(bc_MPS='finite', conserve_k=conserve_k, **params)
+    M_default = model_class(params.copy())
+    M = model_class(dict(ring_order=ring_order, **params))
+    assert np.all(M.lat.order[: len(ring_order), 1] == ring_order)
+    # the charges of the site for given momentum and orbital should not depend on the order
+    for u, (site, site_default) in enumerate(zip(M.lat.unit_cell, M_default.lat.unit_cell)):
+        q = site.leg.to_qflat()[site.state_index('full')]
+        q_default = site_default.leg.to_qflat()[site_default.state_index('full')]
+        assert np.all(q == q_default)
+        if conserve_k:
+            assert q[-1] == M.lat.get_k(u)
+    # reordering the fermions is a unitary transformation, so the spectrum should not change
+    energies = []
+    for model in (M_default, M):
+        ED = ExactDiag(model)
+        ED.build_full_H_from_mpo()
+        ED.full_diagonalization()
+        energies.append(np.sort(ED.E))
+    E_default, E = energies
+    np.testing.assert_allclose(E, E_default, atol=1.0e-12)
 
 
 def test_mixed_spinless():
