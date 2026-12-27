@@ -10,7 +10,7 @@ import pytest
 import tenpy.linalg.np_conserved as npc
 from tenpy.algorithms import exact_diag
 from tenpy.linalg.krylov_based import LanczosGroundState
-from tenpy.models import SpinChain, TFIChain, TFIModel, XXZChain
+from tenpy.models import FermionModel, SpinChain, TFIChain, TFIModel, XXZChain
 from tenpy.networks import MPS, SpinHalfSite
 
 
@@ -198,3 +198,45 @@ def test_get_numpy_Hamiltonian_exp_decay(undo_sort_charge, conserve, use_ED, J=0
     else:
         H_res = exact_diag.get_numpy_Hamiltonian(model, undo_sort_charge=undo_sort_charge)
     assert np.allclose(H_res, H_expect)
+
+
+@pytest.mark.parametrize('sparse', [False, True])
+@pytest.mark.parametrize('explicit_plus_hc', [False, True])
+def test_numpy_Hamiltonian_free_fermions(sparse, explicit_plus_hc, Lx=2, Ly=3, J=1.0, mu=0.3):
+    # The hoppings in x direction are not between nearest neighbors in the MPS,
+    # so this requires Jordan-Wigner strings on the sites in between.
+    model = FermionModel(
+        dict(lattice='Square', Lx=Lx, Ly=Ly, bc_y='ladder', bc_MPS='finite')
+        | dict(J=J, V=0.0, mu=mu, explicit_plus_hc=explicit_plus_hc)
+    )
+    if sparse:
+        H = exact_diag.get_scipy_sparse_Hamiltonian(model).toarray()
+    else:
+        H = exact_diag.get_numpy_Hamiltonian(model)
+    # exact spectrum from occupying single-particle levels
+    hop_x, hop_y = [-J * (np.eye(L, k=1) + np.eye(L, k=-1)) for L in (Lx, Ly)]
+    h = np.kron(hop_x, np.eye(Ly)) + np.kron(np.eye(Lx), hop_y) - mu * np.eye(Lx * Ly)
+    E_expect = np.zeros(1)
+    for eps in np.linalg.eigvalsh(h):
+        E_expect = np.concatenate([E_expect, E_expect + eps])
+    np.testing.assert_allclose(np.linalg.eigvalsh(H), np.sort(E_expect), atol=1.0e-12)
+
+
+@pytest.mark.parametrize('undo_sort_charge', [True, False])
+def test_numpy_Hamiltonian_strings(undo_sort_charge, L=6):
+    # compare to the MPO for all kinds of couplings that have an operator string
+    model = FermionModel(dict(lattice='Chain', L=L, bc_MPS='finite', J=1.0, V=0.4, mu=0.3))
+    model.manually_call_init_H = True
+    model.add_coupling(0.7 + 0.2j, 0, 'Cd', 0, 'C', 3, plus_hc=True)
+    model.add_coupling(0.3, 0, 'N', 0, 'N', 3, op_string='JW')  # custom string
+    model.add_multi_coupling(0.6, [('Cd', 0, 0), ('N', 2, 0), ('C', 4, 0)], plus_hc=True)
+    model.add_exponentially_decaying_coupling(0.5, 0.8, 'Cd', 'C', plus_hc=True)
+    model.add_exponentially_decaying_centered_terms(0.4, 0.7, 'N', 'N', 2)
+    model.init_H_from_terms()
+    H_expect = exact_diag._get_numpy_Hamiltonian_ExactDiag_full_H(
+        model, from_mpo=True, undo_sort_charge=undo_sort_charge
+    )
+    H = exact_diag.get_numpy_Hamiltonian(model, undo_sort_charge=undo_sort_charge)
+    np.testing.assert_allclose(H, H_expect, atol=1.0e-12)
+    H = exact_diag.get_scipy_sparse_Hamiltonian(model, undo_sort_charge=undo_sort_charge)
+    np.testing.assert_allclose(H.toarray(), H_expect, atol=1.0e-12)
