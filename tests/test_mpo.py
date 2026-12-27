@@ -448,7 +448,8 @@ def test_apply_mpo_explicit_plus_hc(method):
     L = 5
     M = SpinChain(dict(L=L, hz=0.5, bc_MPS='finite', conserve=None, explicit_plus_hc=True))
     assert M.H_MPO.explicit_plus_hc
-    psi = random_MPS(L, 2, 4)
+    state = ['up', 'down', 'up', 'down', 'up']
+    psi = mps.MPS.from_product_state(M.lat.mps_sites(), state, bc='finite', unit_cell_width=M.lat.mps_unit_cell_width)
     with pytest.raises(NotImplementedError, match='explicit_plus_hc'):
         M.H_MPO.apply(psi, {'compression_method': method})
 
