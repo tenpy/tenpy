@@ -1,0 +1,7 @@
+- Fix :func:`~tenpy.algorithms.exact_diag.get_numpy_Hamiltonian` and
+  :func:`~tenpy.algorithms.exact_diag.get_scipy_sparse_Hamiltonian` for couplings with an operator string,
+  in particular the Jordan-Wigner string of fermionic couplings beyond nearest neighbors (in the MPS order),
+  e.g. for any fermionic model on a 2D lattice. Before, the operators between the coupled sites were replaced
+  by identities, silently giving a wrong Hamiltonian. Centered exponentially decaying terms, which in general raised a
+  ``ValueError`` before, are now supported as well.
+  The ``H_MPO``, ``H_bond`` and :class:`~tenpy.algorithms.exact_diag.ExactDiag` were not affected.
