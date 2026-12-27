@@ -224,6 +224,9 @@ class MixedXKLattice(Lattice):
                 site.change_charge(leg, perm_flat)
                 u = k * N_orb + l  # self.get_u(k, l), but we don't have `self` yet.
                 unit_cell[u] = site
+        if ring_order is not None:
+            # `__init__` expects the sites in the order specified by `ring_order`
+            unit_cell = [unit_cell[u] for u in ring_order]
         return cls(N_rings, Ly, N_orb, unit_cell, ring_order=ring_order, **kwargs)
 
     def save_hdf5(self, hdf5_saver, h5gr, subpath):
