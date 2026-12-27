@@ -1,0 +1,3 @@
+- Fix :meth:`~tenpy.models.mixed_xk.MixedXKLattice.from_charges_of_orbitals` for non-default ``ring_order``.
+  Before, the charges were assigned to the wrong momenta and orbitals. As a consequence, initializing the
+  :mod:`~tenpy.models.mixed_xk` models with a non-default ``ring_order`` in general raised a ``ValueError``.
