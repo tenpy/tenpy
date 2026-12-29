@@ -4,6 +4,7 @@ import os
 import warnings
 
 import io_test
+import numpy as np
 import pytest
 
 from tenpy.tools import hdf5_io
@@ -49,6 +50,27 @@ def test_hdf5_export_import(tmp_path):
         data_imported = hdf5_io.load_from_hdf5(f)
     io_test.assert_equal_data(data_imported, data)
     io_test.assert_event_handler_example_works(data_imported)
+
+
+@pytest.mark.parametrize(
+    'dtype',
+    [
+        np.dtype('float64'),
+        np.dtype('int32'),
+        np.dtype('complex128'),
+        np.dtype('bool'),
+        np.dtype([('a', np.int32), ('b', np.float64, (2,))]),
+    ],
+)
+def test_dtype_roundtrip(tmp_path, dtype):
+    filename = tmp_path / 'dtype.hdf5'
+    with h5py.File(filename, 'w') as f:
+        hdf5_io.save_to_hdf5(f, [dtype, dtype])
+        assert f['0'].attrs[hdf5_io.ATTR_TYPE] == hdf5_io.REPR_DTYPE
+    with h5py.File(filename, 'r') as f:
+        loaded = hdf5_io.load_from_hdf5(f)
+    assert loaded[0] == dtype
+    assert loaded[1] is loaded[0]
 
 
 @pytest.mark.parametrize('fn', datadir_hdf5)
