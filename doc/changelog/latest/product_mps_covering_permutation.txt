@@ -1,2 +1,3 @@
 - Fix a bug in :meth:~tenpy.networks.mps.MPS.from_product_mps_covering.
-  Before the fix, it accidentally used the inverse of the permutation.
+  Before the fix, it accidentally used the inverse of the permutation. A UserWarning is emitted
+  for affected permutations.

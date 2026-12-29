@@ -1,6 +1,8 @@
 """A collection of tests for :module:`tenpy.networks.mps`."""
 # Copyright (C) TeNPy Developers, Apache license
 
+import warnings
+
 import numpy as np
 import numpy.testing as npt
 import pytest
@@ -202,11 +204,31 @@ def test_from_mps_covering():
 
     # check an index_map which is a cyclic permutation (i.e. not its own inverse)
     psi_uud = mps.MPS.from_product_state([spin] * 3, ['up', 'up', 'down'], unit_cell_width=3)
-    for index_map in [(1, 2, 0), (2, 0, 1), (2, 1, 0), (0, 2, 1)]:
-        psi = mps.MPS.from_product_mps_covering([psi_uud], [index_map], bc='finite', unit_cell_width=3)
+    for index_map, warning_expected in [
+        ((1, 2, 0), True),
+        ((2, 0, 1), True),
+        ((2, 1, 0), False),
+        ((0, 2, 1), False),
+        ((0, 1, 2), False),
+    ]:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            psi = mps.MPS.from_product_mps_covering([psi_uud], [index_map], bc='finite', unit_cell_width=3)
+        assert len(caught) == int(warning_expected)
+        if warning_expected:
+            assert caught[0].category is UserWarning
+            assert 'A bug has been fixed for index_map[0]' in str(caught[0].message)
         expect_Sz = np.zeros(3)
         expect_Sz[list(index_map)] = [0.5, 0.5, -0.5]  # site j of psi_uud ends up at index_map[j]
         npt.assert_almost_equal(psi.expectation_value('Sz'), expect_Sz)
+
+    psi_up = mps.MPS.from_product_state([spin], ['up'], unit_cell_width=1)
+    with pytest.warns(UserWarning, match=r'A bug has been fixed for index_map\[1\]') as caught:
+        psi = mps.MPS.from_product_mps_covering(
+            [psi_up, psi_uud, psi_up, psi_up], [(0,), (3, 5, 1), (2,), (4,)], unit_cell_width=6
+        )
+    assert len(caught) == 1
+    npt.assert_almost_equal(psi.expectation_value('Sz'), [0.5, -0.5, 0.5, 0.5, 0.5, 0.5])
 
     # this code is also an example in MPS.from_product_mps_covering
     ferm = site.FermionSite(conserve='N')

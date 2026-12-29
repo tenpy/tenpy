@@ -2587,7 +2587,13 @@ class MPS(BaseMPSExpectationValue):
 
     @classmethod
     def from_product_mps_covering(
-        cls, mps_covering, index_map, bc='finite', unit_cell_width=None, understood_shift_symmetry: bool = False
+        cls,
+        mps_covering,
+        index_map,
+        bc='finite',
+        unit_cell_width=None,
+        understood_shift_symmetry: bool = False,
+        understood_ordering: bool = True,
     ):
         """Create an MPS as a product of (many) local mps covering all sites to be created.
 
@@ -2690,12 +2696,21 @@ class MPS(BaseMPSExpectationValue):
         # i = index in new psi to be constructed, j = index in local_psi
         B_parts = [[] for _ in range(L)]
         SR_parts = [[] for _ in range(L)]
-        for local_psi, ind_map in zip(mps_covering, index_map):
+        for local_psi, ind_map in enumerate(zip(mps_covering, index_map)):
             local_psi = local_psi.copy()
             argsort = np.argsort(ind_map)
             if not np.all(argsort == np.arange(len(argsort))):
                 # permute_sites(perm) moves site `j` to `perm[j]`, so we need the inverse of argsort
-                local_psi.permute_sites(inverse_permutation(argsort))
+                inverse_argsort = inverse_permutation(argsort)
+                if not np.array_equal(argsort, inverse_argsort) and not understood_ordering:
+                    msg = (
+                        'from_product_mps_covering: A bug has been fixed for index_map. '
+                        'Local site j is now placed at index_map[k][j], as documented. Previously, '
+                        'the inverse permutation was used. Update the mapping if you relied on '
+                        'the buggy behavior. Set understood_ordering=True to suppress the warning',
+                    )
+                    warnings.warn(msg, UserWarning, stacklevel=2)
+                local_psi.permute_sites(inverse_argsort)
                 ind_map = [ind_map[i] for i in argsort]
             local_psi.convert_form('B')
             triv_leg = npc.LegCharge(chinfo, [0, 1], [chinfo.make_valid()])  # trivial leg
