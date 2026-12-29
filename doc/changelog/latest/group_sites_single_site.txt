@@ -1,0 +1,6 @@
+- Fix a bug in :meth:`~tenpy.networks.mps.MPS.get_theta`, where for single-site (``n = 1``)
+  the optional arguments ``formL, formR`` were silently ignored, and the default
+  ``formL = 1.0, formR = 1.0`` was always used.
+- :meth:`~tenpy.networks.mps.MPS.group_sites` was affected by the above bug if one group had only
+  a single site, i.e. for ``L % n == 1``, e.g. grouping ``n=2`` sites on a chain of odd length.
+  Before the fix, this silently resulted in a wrong state.

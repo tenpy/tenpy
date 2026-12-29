@@ -3101,7 +3101,7 @@ class MPS(BaseMPSExpectationValue):
             if self.form[self._to_valid_site_index(j)] is None:
                 raise ValueError("can't calculate theta for non-canonical form")
         if n == 1:
-            return self.get_B(i, (1.0, 1.0), True, cutoff, '0')
+            return self.get_B(i, (formL, formR), True, cutoff, '0')
         elif n < 1:
             raise ValueError('n needs to be larger than 0')
         # n >= 2: contract some B's
