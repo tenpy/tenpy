@@ -525,6 +525,8 @@ class Sweep(Algorithm):
         self.eff_H = self.EffectiveH(self.env, self.i0, self.combine, self.move_right)
         # note: this order of wrapping is most effective.
         if hasattr(self.env, 'H') and self.env.H.explicit_plus_hc:
+            if self.env.bra is not self.env.ket:
+                raise NotImplementedError('explicit_plus_hc is not supported for environments where bra is not ket')
             self.eff_H = SumNpcLinearOperator(self.eff_H, self.eff_H.adjoint())
         if len(self.ortho_to_envs) > 0:
             self._wrap_ortho_eff_H()
@@ -2452,6 +2454,9 @@ class VariationalApplyMPO(VariationalCompression):
     EffectiveH = TwoSiteH
 
     def __init__(self, psi, U_MPO, options, **kwargs):
+        if U_MPO.explicit_plus_hc:
+            # `make_eff_H` would add the h.c. of the effective H, which is wrong for `bra` != `ket`
+            raise NotImplementedError(f'Can not use explicit_plus_hc with {type(self).__name__}')
         Sweep.__init__(self, psi, U_MPO, options, **kwargs)
         self.renormalize = [None] * (psi.L - int(psi.finite))
 
@@ -2468,9 +2473,6 @@ class VariationalApplyMPO(VariationalCompression):
             Ignored.
 
         """
-        if U_MPO.explicit_plus_hc:
-            # `make_eff_H` would add the h.c. of the effective H, which is wrong for `bra` != `ket`
-            raise NotImplementedError("Can't use explicit_plus_hc with VariationalApplyMPO")
         if resume_data is None:
             resume_data = {}
         init_env_data = resume_data.get('init_env_data', {})
