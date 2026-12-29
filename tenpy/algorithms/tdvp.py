@@ -306,7 +306,7 @@ class TwoSiteTDVPEngine(TDVPEngine):
         pass
 
     def one_site_update(self, i, dt):
-        H1 = OneSiteH(self.env, i, combine=False)
+        H1 = OneSiteH(self.env, i, combine=False, slices=self.slices)
         if hasattr(self.env, 'H') and self.env.H.explicit_plus_hc:
             H1 = SumNpcLinearOperator(H1, H1.adjoint())
         theta = self.psi.get_theta(i, n=1, cutoff=self.S_inv_cutoff)
@@ -418,7 +418,7 @@ class SingleSiteTDVPEngine(TDVPEngine):
 
     def zero_site_update(self, i, theta, dt):
         """Zero-site update on the left of site `i`."""
-        H0 = ZeroSiteH(self.env, i)
+        H0 = ZeroSiteH(self.env, i, slices=self.slices)
         if hasattr(self.env, 'H') and self.env.H.explicit_plus_hc:
             H0 = SumNpcLinearOperator(H0, H0.adjoint())
         theta, _ = self._krylov_evolve(H0, theta, dt)
