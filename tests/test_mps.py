@@ -548,13 +548,14 @@ def test_group():
 
 @pytest.mark.parametrize('L, n', [(7, 2), (7, 3)])
 def test_group_single_site_in_last_group(L, n):
-    psi1 = random_MPS(L, 2, 8)
+    chi_no_trunc = 2 ** (L // 2)
+    psi1 = random_MPS(L, 2, chi_no_trunc)
     psi2 = psi1.copy()
     psi2.group_sites(n=n)
     assert psi2.sites[-1].n_sites == 1
     psi2.test_sanity()
     assert np.max(psi2.norm_test()) < 1.0e-12
-    psi2.group_split({'chi_max': 8})
+    psi2.group_split({'chi_max': chi_no_trunc})
     psi2.test_sanity()
     ov = psi1.overlap(psi2, understood_infinite=True)
     assert abs(1.0 - ov) < 1.0e-12
