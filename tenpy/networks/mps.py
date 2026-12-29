@@ -2610,8 +2610,10 @@ class MPS(BaseMPSExpectationValue):
         mps_covering : list of :class:`MPS`
             List of local, 'finite' MPS.
         index_map : list of tuple of int
-            For each `local_psi` in `mps_covering`, add one tuple with ``local_psi.L`` entries
-            which sites in the returned `psi` should
+            For each ``local_psi = mps_covering[k]``, provide a tuple with ``local_psi.L``
+            entries. Entry ``index_map[k][j]`` gives the site in the returned `psi` where
+            site ``j`` of `local_psi` is placed. For example, ``(1, 2, 0)`` maps local
+            sites 0, 1, and 2 to sites 1, 2, and 0, respectively.
         bc : {'infinite', 'finite', 'segment'}
             MPS boundary conditions. See docstring of :class:`MPS`.
         unit_cell_width : int
