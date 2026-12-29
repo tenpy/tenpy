@@ -21,6 +21,7 @@ import numpy as np
 
 from ..linalg import np_conserved as npc
 from ..models.model import CouplingModel
+from ..networks.mpo import MPOGraph
 from ..networks.mps import MPS
 from ..tools.misc import inverse_permutation
 
@@ -455,38 +456,39 @@ def _get_Hamiltonian_from_couplings(model, sparse: bool, undo_sort_charge: bool)
     ct = model.all_coupling_terms()
     ct.remove_zeros()
     edt = model.exp_decaying_terms
-    term_list = ot.to_TermList() + ct.to_TermList() + edt.to_TermList(cutoff=0.0)
 
     sites = model.lat.mps_sites()
-    dims = [s.leg.ind_len for s in sites]
+    # Use the MPOGraph to correctly include the (Jordan-Wigner) strings between the operators.
+    graph = MPOGraph.from_terms((ot, ct, edt), sites, 'finite', unit_cell_width=model.lat.mps_unit_cell_width)
+
     if sparse:
         import scipy.sparse as spsp
 
-        H = spsp.csr_matrix((np.prod(dims),) * 2, dtype=float)
-        kron = spsp.kron
-        eye_0 = spsp.eye(1)  # identity on zero sites. starting point for doing kron.
+        def kron(a, b):
+            return spsp.kron(a, b, format='csr')
+
+        eye_0 = spsp.eye(1, format='csr')  # identity on zero sites. starting point for doing kron.
     else:
-        H = np.zeros((np.prod(dims),) * 2, dtype=float)
         kron = np.kron
         eye_0 = np.eye(1)  # identity on zero sites. starting point for doing kron.
 
-    for s, terms in zip(term_list.strength, term_list.terms):
-        last_site = -1
-        t = eye_0
-        for op, i in terms:
-            sites_since_last_op = range(last_site + 1, i)
-            if len(sites_since_last_op) > 0:
-                t = kron(t, np.eye(np.prod([dims[n] for n in sites_since_last_op])))
-            op = sites[i].get_op(op).to_ndarray()
-            if undo_sort_charge:
-                perm = inverse_permutation(sites[i].perm)
-                op = op[np.ix_(perm, perm)]
-            t = kron(t, op)
-            last_site = i
-        sites_since_last_op = range(last_site + 1, len(sites))
-        if len(sites_since_last_op) > 0:
-            t = kron(t, np.eye(np.prod([dims[n] for n in sites_since_last_op])))
-        H = H + s * t
+    # partial[key] is the sum of all operators on the sites left of the current bond,
+    # which end in the given state of the graph.
+    partial = {'IdL': eye_0}
+    for site, edges in zip(sites, graph.graph):
+        perm = inverse_permutation(site.perm)
+        new_partial = {}
+        for keyL, edges_from_L in edges.items():
+            if keyL not in partial:
+                continue
+            for keyR, ops in edges_from_L.items():
+                op = sum(strength * site.get_op(name).to_ndarray() for name, strength in ops)
+                if undo_sort_charge:
+                    op = op[np.ix_(perm, perm)]
+                t = kron(partial[keyL], op)
+                new_partial[keyR] = new_partial[keyR] + t if keyR in new_partial else t
+        partial = new_partial
+    H = partial['IdR']
     if model.explicit_plus_hc:
         H = H + H.conj().T
     return H
