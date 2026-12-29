@@ -77,17 +77,6 @@ import warnings
 import numpy as np
 
 try:
-    from packaging.version import parse as parse_version
-except (ImportError, AttributeError):
-    try:
-        from setuptools._vendor.packaging.version import parse as parse_version
-    except ImportError:
-
-        def parse_version(version_str):
-            return version_str.split('.')  # bad but better than nothing
-
-
-try:
     import h5py
 
     h5py_version = h5py.version.version_tuple
@@ -456,7 +445,8 @@ class Hdf5Saver:
     h5group : :class:`Group`
         The HDF5 group (or HDF5 :class:`File`) where to save the data.
     dispatch_save : dict
-        Mapping from a type `keytype` to methods `f` of this class.
+        Mapping from an exact type `keytype` to methods `f` of this class.
+        NumPy dtypes without an exact match are handled by :meth:`save_dtype`.
         The method is called as ``f(self, obj, path, type_repr)``.
         The call to `f` should save the object `obj` in ``self.h5group[path]``,
         call :meth:`memorize_save`, and set ``h5gr.attr[ATTR_TYPE] = type_repr``
@@ -508,6 +498,8 @@ class Hdf5Saver:
             return h5gr
 
         disp = self.dispatch_save.get(type(obj))
+        if disp is None and isinstance(obj, np.dtype):
+            disp = (Hdf5Saver.save_dtype, REPR_DTYPE)
         if disp is not None:
             f, type_repr = disp
             # `f` is a dispatcher function, which should
@@ -785,18 +777,6 @@ class Hdf5Saver:
         h5gr.attrs['name'] = name
         self.save(obj.descr, subpath + 'descr')
         return h5gr
-
-    if parse_version(np.__version__) < parse_version('1.20.0'):
-        dispatch_save[np.dtype] = (save_dtype, REPR_DTYPE)
-    else:
-        # numpy version 1.20 introduced separate subclasses of dtype for the standard types
-        for t in np.dtype.__subclasses__():
-            if t.__name__.startswith('_'):
-                # HACK: numpy version 2.0 introduced subclasses of subclasses
-                for t2 in t.__subclasses__():
-                    dispatch_save[t2] = (save_dtype, REPR_DTYPE)
-            else:
-                dispatch_save[t] = (save_dtype, REPR_DTYPE)
 
     def save_ignored(self, obj, path, type_repr):
         """Don't save the Hdf5Ignored object; just return None."""

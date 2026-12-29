@@ -1,0 +1,1 @@
+- Fix saving NumPy dtypes to HDF5 with NumPy 2.6 and later.
