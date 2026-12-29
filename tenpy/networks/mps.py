@@ -2587,7 +2587,13 @@ class MPS(BaseMPSExpectationValue):
 
     @classmethod
     def from_product_mps_covering(
-        cls, mps_covering, index_map, bc='finite', unit_cell_width=None, understood_shift_symmetry: bool = False
+        cls,
+        mps_covering,
+        index_map,
+        bc='finite',
+        unit_cell_width=None,
+        understood_shift_symmetry: bool = False,
+        understood_ordering: bool = True,
     ):
         """Create an MPS as a product of (many) local mps covering all sites to be created.
 
@@ -2610,8 +2616,10 @@ class MPS(BaseMPSExpectationValue):
         mps_covering : list of :class:`MPS`
             List of local, 'finite' MPS.
         index_map : list of tuple of int
-            For each `local_psi` in `mps_covering`, add one tuple with ``local_psi.L`` entries
-            which sites in the returned `psi` should
+            For each ``local_psi = mps_covering[k]``, provide a tuple with ``local_psi.L``
+            entries. Entry ``index_map[k][j]`` gives the site in the returned `psi` where
+            site ``j`` of `local_psi` is placed. For example, ``(1, 2, 0)`` maps local
+            sites 0, 1, and 2 to sites 1, 2, and 0, respectively.
         bc : {'infinite', 'finite', 'segment'}
             MPS boundary conditions. See docstring of :class:`MPS`.
         unit_cell_width : int
@@ -2688,11 +2696,21 @@ class MPS(BaseMPSExpectationValue):
         # i = index in new psi to be constructed, j = index in local_psi
         B_parts = [[] for _ in range(L)]
         SR_parts = [[] for _ in range(L)]
-        for local_psi, ind_map in zip(mps_covering, index_map):
+        for local_psi, ind_map in enumerate(zip(mps_covering, index_map)):
             local_psi = local_psi.copy()
             argsort = np.argsort(ind_map)
             if not np.all(argsort == np.arange(len(argsort))):
-                local_psi.permute_sites(argsort)
+                # permute_sites(perm) moves site `j` to `perm[j]`, so we need the inverse of argsort
+                inverse_argsort = inverse_permutation(argsort)
+                if not np.array_equal(argsort, inverse_argsort) and not understood_ordering:
+                    msg = (
+                        'from_product_mps_covering: A bug has been fixed for index_map. '
+                        'Local site j is now placed at index_map[k][j], as documented. Previously, '
+                        'the inverse permutation was used. Update the mapping if you relied on '
+                        'the buggy behavior. Set understood_ordering=True to suppress the warning',
+                    )
+                    warnings.warn(msg, UserWarning, stacklevel=2)
+                local_psi.permute_sites(inverse_argsort)
                 ind_map = [ind_map[i] for i in argsort]
             local_psi.convert_form('B')
             triv_leg = npc.LegCharge(chinfo, [0, 1], [chinfo.make_valid()])  # trivial leg
