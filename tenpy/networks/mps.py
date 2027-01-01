@@ -219,16 +219,19 @@ __all__ = [
 #     restores this convention by moving all total charge legs to the last tensor and merging them.
 
 
+# Explicit contraction orders, chosen on purpose; optimal for chi >> w, d (and w <= d for some W diagrams).
 mps_contraction_diagram_operations: dict[str, lasy.PlanarDiagram] = {
     'LP2 @ TM': lasy.PlanarDiagram(
         tensors='LP[vR*, vR], ket[vL, p, vR], bra[vR*, p*, vL*]',
         definition='LP:vR @ ket:vL, ket:p @ bra:p*, LP:vR* @ bra:vL*, ket:vR -> vR, bra:vR* -> vR*',
         dims=dict(chi=['vR', 'vL', 'vR*', 'vL*'], d=['p', 'p*']),
+        order='LP @ ket, LP @ bra',
     ),
     'LP2 @ bra-W-ket2': lasy.PlanarDiagram(
         tensors='LP[vR*, vR], W[p, p*], ket[vL, p, vR], bra[vR*, p*, vL*]',
         definition=('LP:vR @ ket:vL, ket:p @ W:p*, LP:vR* @ bra:vL*, bra:p* @ W:p, ket:vR -> vR, bra:vR* -> vR*'),
         dims=dict(chi=['vR', 'vL', 'vR*', 'vL*'], d=['p', 'p*']),
+        order='LP @ ket, LP @ W, LP @ bra',
     ),
     'LP3 @ bra-W-ket3': lasy.PlanarDiagram(
         tensors='LP[vR*, wR, vR], W[wL, p, wR, p*], ket[vL, p, vR], bra[vR*, p*, vL*]',
@@ -237,6 +240,7 @@ mps_contraction_diagram_operations: dict[str, lasy.PlanarDiagram] = {
             'ket:vR -> vR, bra:vR* -> vR*, W:wR -> wR'
         ),
         dims=dict(chi=['vR', 'vL', 'vR*', 'vL*'], d=['p', 'p*'], w=['wL', 'wR']),
+        order='LP @ ket, LP @ W, LP @ bra',
     ),
     'LP2 @ bra-W-ket3': lasy.PlanarDiagram(
         tensors='LP[vR*, vR], W[p, wR, p*], ket[vL, p, vR], bra[vR*, p*, vL*]',
@@ -244,6 +248,7 @@ mps_contraction_diagram_operations: dict[str, lasy.PlanarDiagram] = {
             'LP:vR @ ket:vL, ket:p @ W:p*, LP:vR* @ bra:vL*, W:p @ bra:p*, ket:vR -> vR, bra:vR* -> vR*, W:wR -> wR'
         ),
         dims=dict(chi=['vR', 'vL', 'vR*', 'vL*'], d=['p', 'p*'], w=['wR']),
+        order='LP @ ket, LP @ W, LP @ bra',
     ),
     'LP3 @ bra-W-ket2': lasy.PlanarDiagram(
         tensors='LP[vR*, wR, vR], W[wL, p, p*], ket[vL, p, vR], bra[vR*, p*, vL*]',
@@ -251,37 +256,44 @@ mps_contraction_diagram_operations: dict[str, lasy.PlanarDiagram] = {
             'LP:vR @ ket:vL, ket:p @ W:p*, LP:wR @ W:wL, LP:vR* @ bra:vL*, W:p @ bra:p*, ket:vR -> vR, bra:vR* -> vR*'
         ),
         dims=dict(chi=['vR', 'vL', 'vR*', 'vL*'], d=['p', 'p*'], w=['wL', 'wR']),
+        order='LP @ ket, LP @ W, LP @ bra',
     ),
     'LP2 @ RP2': lasy.PlanarDiagram(
         tensors='LP[vR*, vR], RP[vL*, vL]',
         definition='LP:vR @ RP:vL, LP:vR* @ RP:vL*',
         dims=dict(chi=['vR', 'vL', 'vR*', 'vL*']),
+        order='LP @ RP',
     ),
     'LP3 @ RP3': lasy.PlanarDiagram(
         tensors='LP[vR*, wR, vR], RP[vL*, vL, wL]',
         definition='LP:vR @ RP:vL, LP:vR* @ RP:vL*, LP:wR @ RP:wL',
         dims=dict(chi=['vR', 'vL', 'vR*', 'vL*'], w=['wL', 'wR']),
+        order='LP @ RP',
     ),
     'TM @ RP2': lasy.PlanarDiagram(
         tensors='RP[vL*, vL], ket[vL, p, vR], bra[vR*, p*, vL*]',
         definition='RP:vL @ ket:vR, ket:p @ bra:p*, RP:vL* @ bra:vR*, ket:vL -> vL, bra:vL* -> vL*',
         dims=dict(chi=['vR', 'vL', 'vR*', 'vL*'], d=['p', 'p*']),
+        order='RP @ ket, RP @ bra',
     ),
     # with an additional leg `c` on the outer side of LP / RP, which is not contracted
     'LP2c @ TM': lasy.PlanarDiagram(
         tensors='LP[vR*, vR, c], ket[vL, p, vR], bra[vR*, p*, vL*]',
         definition='LP:vR @ ket:vL, ket:p @ bra:p*, LP:vR* @ bra:vL*, ket:vR -> vR, bra:vR* -> vR*, LP:c -> c',
         dims=dict(chi=['vR', 'vL', 'vR*', 'vL*'], d=['p', 'p*'], c=['c']),
+        order='LP @ ket, LP @ bra',
     ),
     'TM @ RP2c': lasy.PlanarDiagram(
         tensors='RP[vL*, c, vL], ket[vL, p, vR], bra[vR*, p*, vL*]',
         definition='RP:vL @ ket:vR, ket:p @ bra:p*, RP:vL* @ bra:vR*, ket:vL -> vL, bra:vL* -> vL*, RP:c -> c',
         dims=dict(chi=['vR', 'vL', 'vR*', 'vL*'], d=['p', 'p*'], c=['c']),
+        order='RP @ ket, RP @ bra',
     ),
     'bra-W-ket2 @ RP2': lasy.PlanarDiagram(
         tensors='RP[vL*, vL], W[p, p*], ket[vL, p, vR], bra[vR*, p*, vL*]',
         definition=('RP:vL @ ket:vR, ket:p @ W:p*, RP:vL* @ bra:vR*, bra:p* @ W:p, ket:vL -> vL, bra:vL* -> vL*'),
         dims=dict(chi=['vR', 'vL', 'vR*', 'vL*'], d=['p', 'p*']),
+        order='RP @ ket, RP @ W, RP @ bra',
     ),
     'bra-W-ket3 @ RP3': lasy.PlanarDiagram(
         tensors='RP[vL*, vL, wL], W[wL, p, wR, p*], ket[vL, p, vR], bra[vR*, p*, vL*]',
@@ -290,6 +302,7 @@ mps_contraction_diagram_operations: dict[str, lasy.PlanarDiagram] = {
             'ket:vL -> vL, bra:vL* -> vL*, W:wL -> wL'
         ),
         dims=dict(chi=['vR', 'vL', 'vR*', 'vL*'], d=['p', 'p*'], w=['wL', 'wR']),
+        order='RP @ ket, RP @ W, RP @ bra',
     ),
     'bra-W-ket3 @ RP2': lasy.PlanarDiagram(
         tensors='RP[vL*, vL], W[wL, p, p*], ket[vL, p, vR], bra[vR*, p*, vL*]',
@@ -297,6 +310,7 @@ mps_contraction_diagram_operations: dict[str, lasy.PlanarDiagram] = {
             'RP:vL @ ket:vR, ket:p @ W:p*, RP:vL* @ bra:vR*, W:p @ bra:p*, ket:vL -> vL, bra:vL* -> vL*, W:wL -> wL'
         ),
         dims=dict(chi=['vR', 'vL', 'vR*', 'vL*'], d=['p', 'p*'], w=['wL']),
+        order='RP @ ket, RP @ W, RP @ bra',
     ),
 }
 
@@ -6977,11 +6991,11 @@ class MPS(BaseMPSExpectationValue):
         if U is not None:
             theta_other = lasy.tensors.partial_compose(theta_other, U, 'vL')
             last_B_other = lasy.planar_contraction(last_B_other, V, ['vR'], ['vL'])
-        Bs = [lasy.tensor_from_grid([[alpha * theta_self, beta * theta_other]], labels=theta_self.labels)]
+        Bs = [lasy.tensor_from_grid([[alpha * theta_self, beta * theta_other]], ['vL', 'vR'])]
         for i in range(1, L - 1):
             B_self = psi_self.get_B(i)
-            Bs.append(lasy.tensor_from_grid([[B_self, None], [None, other.get_B(i)]], labels=B_self.labels))
-        Bs.append(lasy.tensor_from_grid([[last_B_self], [last_B_other]], labels=last_B_self.labels))
+            Bs.append(lasy.tensor_from_grid([[B_self, None], [None, other.get_B(i)]], ['vL', 'vR']))
+        Bs.append(lasy.tensor_from_grid([[last_B_self], [last_B_other]], ['vL', 'vR']))
         # The outer legs are DirectSumSpaces with a single summand; replace them by that summand,
         # which is an isomorphism. (The inner bonds are replaced in canonical_form_finite.)
         Bs[0] = _project_onto_single_summand(Bs[0], 'vL')

@@ -1106,6 +1106,7 @@ class OneSiteH(EffectiveH):
     length = 1
     acts_on = ['vL', 'p0', 'vR']
 
+    # Order chosen on purpose; optimal for chi >> w, d.
     op_diagram = lasy.PlanarDiagram(
         tensors='Lp[vR*, wR, vR], W0[wL, p, wR, p*], Rp[vL*, vL, wL]',
         definition=(
@@ -1114,11 +1115,14 @@ class OneSiteH(EffectiveH):
             'Rp:vL* -> vR, Rp:vL -> vR*'
         ),
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR'], d=['p', 'p*']),
+        order='Lp @ W0, Lp @ Rp',
     )
+    # Order chosen on purpose; optimal for chi >> w, d.
     matvec_diagram = op_diagram.add_tensor(
         tensor='theta[vL, p0, vR]',
         extra_definition='theta:vL @ Lp:vR, theta:p0 @ W0:p*, theta:vR @ Rp:vL',
         extra_dims=dict(chi=['vL', 'vR'], d=['p0']),
+        order='theta @ Rp, theta @ W0, theta @ Lp',
     )
 
     def __init__(self, env, i0, combine=False, move_right=True):
@@ -1170,7 +1174,8 @@ class OneSiteH(EffectiveH):
         ----------
         theta : :class:`~lasyten.tensors.SymmetricTensor`
             Labels: ``vL, p0, vR`` if combine=False, ``(vL.p0), vR`` or ``vL, (p0.vR)`` if True
-            (depending on the direction of movement)
+            (depending on the direction of movement).
+            Without combine, all legs must be in the codomain, in the order of `acts_on`.
 
         Returns
         -------
@@ -1178,7 +1183,6 @@ class OneSiteH(EffectiveH):
             Product of `theta` and the effective Hamiltonian.
 
         """
-        labels = theta.labels
         if self.combine:
             theta = lasy.split_legs(theta)
         theta = PlanarLinearOperator.matvec(self, theta)
@@ -1187,7 +1191,8 @@ class OneSiteH(EffectiveH):
                 theta = lasy.combine_legs(theta, ['vL', 'p0'], pipes=[self.pipeL])
             else:
                 theta = lasy.combine_legs(theta, ['p0', 'vR'], pipes=[self.pipeR])
-        theta = lasy.permute_legs(theta, codomain=labels, domain=[])  # if necessary, transpose
+        # the contraction keeps the layout of theta
+        assert self.combine or (theta.codomain_labels == self.acts_on and not theta.domain_labels)
         return theta
 
     def combine_Heff(self, env):
@@ -1324,6 +1329,7 @@ class TwoSiteH(EffectiveH):
     length = 2
     acts_on = ['vL', 'p0', 'p1', 'vR']
 
+    # Order chosen on purpose; optimal for chi >> w, d.
     op_diagram = lasy.PlanarDiagram(
         tensors='Lp[vR*, wR, vR], W0[wL, p, wR, p*], W1[wL, p, wR, p*], Rp[vL*, vL, wL]',
         definition=(
@@ -1333,11 +1339,14 @@ class TwoSiteH(EffectiveH):
             'Rp:vL* -> vR, Rp:vL -> vR*'
         ),
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR'], d=['p', 'p*']),
+        order='Lp @ W0, Lp @ W1, Lp @ Rp',
     )
+    # Order hard-coded on purpose (lasyten's greedy order is costlier here), see tests/test_contraction_orders.py.
     matvec_diagram = op_diagram.add_tensor(
         tensor='theta[vL, p0, p1, vR]',
         extra_definition='theta:vL @ Lp:vR, theta:p0 @ W0:p*, theta:p1 @ W1:p*, theta:vR @ Rp:vL',
         extra_dims=dict(chi=['vL', 'vR'], d=['p0', 'p1']),
+        order='theta @ Rp, theta @ W1, theta @ W0, theta @ Lp',
     )
 
     def __init__(self, env, i0, combine=False, move_right=True):
@@ -1370,7 +1379,8 @@ class TwoSiteH(EffectiveH):
         Parameters
         ----------
         theta : :class:`~lasyten.tensors.SymmetricTensor`
-            Labels: ``vL, p0, p1, vR`` if combine=False, ``(vL.p0), (p1.vR)`` if True
+            Labels: ``vL, p0, p1, vR`` if combine=False, ``(vL.p0), (p1.vR)`` if True.
+            Without combine, all legs must be in the codomain, in the order of `acts_on`.
 
         Returns
         -------
@@ -1378,13 +1388,13 @@ class TwoSiteH(EffectiveH):
             Product of `theta` and the effective Hamiltonian.
 
         """
-        labels = theta.labels
         if self.combine:
             theta = lasy.split_legs(theta)
         theta = PlanarLinearOperator.matvec(self, theta)
         if self.combine:
             theta = lasy.combine_legs(theta, ['vL', 'p0'], ['p1', 'vR'], pipes=[self.pipeL, self.pipeR])
-        theta = lasy.permute_legs(theta, codomain=labels, domain=[])  # if necessary, transpose
+        # the contraction keeps the layout of theta
+        assert self.combine or (theta.codomain_labels == self.acts_on and not theta.domain_labels)
         # This is where we would truncate. Separate mode from combine?
         return theta
 
@@ -1506,15 +1516,19 @@ class ZeroSiteH(EffectiveH):
     length = 0
     acts_on = ['vL', 'vR']
 
+    # Order chosen on purpose; optimal for chi >> w.
     op_diagram = lasy.PlanarDiagram(
         tensors='Lp[vR*, wR, vR], Rp[vL*, vL, wL]',
         definition='Lp:vR* -> vL, Lp:wR @ Rp:wL, Lp:vR -> vL*, Rp:vL* -> vR, Rp:vL -> vR*',
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR']),
+        order='Lp @ Rp',
     )
+    # Order chosen on purpose; optimal for chi >> w.
     matvec_diagram = op_diagram.add_tensor(
         tensor='theta[vL, vR]',
         extra_definition='theta:vL @ Lp:vR, theta:vR @ Rp:vL',
         extra_dims=dict(chi=['vL', 'vR']),
+        order='theta @ Rp, theta @ Lp',
     )
 
     def __init__(self, env, i0):
@@ -1555,7 +1569,7 @@ class ZeroSiteH(EffectiveH):
         Parameters
         ----------
         theta : :class:`~lasyten.tensors.SymmetricTensor`
-            Labels: ``vL, vR``.
+            Labels: ``vL, vR``, all legs in the codomain, in the order of `acts_on`.
 
         Returns
         -------
@@ -1563,9 +1577,9 @@ class ZeroSiteH(EffectiveH):
             Product of `theta` and the effective Hamiltonian.
 
         """
-        labels = theta.labels
         theta = PlanarLinearOperator.matvec(self, theta)
-        theta = lasy.permute_legs(theta, codomain=labels, domain=[])  # if necessary, transpose
+        # the contraction keeps the layout of theta
+        assert theta.codomain_labels == self.acts_on and not theta.domain_labels
         return theta
 
     def adjoint(self):
@@ -1588,10 +1602,12 @@ class DummyTwoSiteH(EffectiveH):
     # left open. PlanarDiagram requires the new tensor of add_tensor to connect to the existing
     # diagram, so a fully disconnected (i.e. truly empty) op_diagram is not possible.
     op_diagram = lasy.PlanarDiagram(tensors='Id[a]', definition='Id:a -> a', dims=dict(x=['a']))
+    # Single contraction, no choice of order.
     matvec_diagram = op_diagram.add_tensor(
         tensor='theta[vL, p0, p1, vR]',
         extra_definition='theta:vL @ Id:a, theta:p0 -> p0, theta:p1 -> p1, theta:vR -> vR',
         extra_dims=dict(x=['vL'], chi=['vR'], d=['p0', 'p1']),
+        order='theta @ Id',
     )
 
     def __init__(self, *args, **kwargs):

@@ -1,4 +1,4 @@
-"""Matrix product operator (MPO).
+r"""Matrix product operator (MPO).
 
 An MPO is the generalization of an :class:`~tenpy.networks.mps.MPS` to operators. Graphically::
 
@@ -27,7 +27,7 @@ We use the following label convention for the `W`::
     |           p
 
 
-If an MPO describes a sum of local terms (e.g. most Hamiltonians),
+If an MPO is constructed using :mod:`tenpy`\ s ecosystem, i.e. via :class:`~tenpy.mpo.MPOGraph`,
 some virtual bond states correspond to 'only identities to the left/right'.
 These are marked by the summand labels ``'IdL'`` and ``'IdR'`` on the (direct sum) virtual legs
 ``wL``/``wR`` of the :attr:`_W` tensors, i.e. they are the labelled rows/columns of the grid of
@@ -114,12 +114,12 @@ class MPO(MPSGeometry):
         computed and added at runtime, i.e., `self` is not (necessarily) hermitian.
     _W : list of :class:`~lasyten.Tensor`
         The matrices of the MPO. Labels are ``wL, p, wR, p*`` (up to cyclic permutation).
-        For an MPO that is a sum of local terms, the virtual legs are direct sums whose summands are
-        labelled; the ``'IdL'`` / ``'IdR'`` summands mark the states with only identities to the
-        left / right. The usual upper block triangular structure
-        can be extracted with :func:`partition_W`, and
-        :meth:`MPOEnvironment.init_LP` / :meth:`MPOEnvironment.init_RP` project onto these summands
-        to build the trivial boundary environments.
+        For an MPO built via :class:`~tenpy.mpo.MPOGraph`, the virtual legs are direct sums whose
+        summands are labelled; the ``'IdL'`` / ``'IdR'`` summands mark the states with only
+        identities to the left / right. The usual upper block triangular structure can be extracted
+        with :func:`partition_W`, and :meth:`MPOEnvironment.init_LP` / :meth:`MPOEnvironment.init_RP`
+        project onto these summands to build the trivial boundary environments.
+        See :meth:`show_W_grid` for inspecting the block structure of these tensors.
     _valid_bc : tuple of str
         Class attribute. Valid boundary conditions; the same as for an MPS.
     _graph : None | list of {dict of {(int,int): :class:`~tenpy.linalg.np_conserved.Array`}}
@@ -974,7 +974,7 @@ class MPO(MPSGeometry):
             left = self.finite and i == 0
             right = self.finite and i == self.L - 1
             A, B, C, D, Id = partition_W(W, left_boundary=left, right_boundary=right)
-            Id = lasy.tensor_from_grid([[Id]], labels=['wL', 'p', 'wR', 'p*'], row_labels=['Id'], col_labels=['Id'])
+            Id = lasy.tensor_from_grid([[Id]], ['wL', 'wR'], stack_labels=(['Id'], ['Id']))
             if left and right:
                 raise RuntimeError
             elif left:
@@ -983,7 +983,7 @@ class MPO(MPSGeometry):
                 grid = [[Id + dt * D], [dt * B]]
             else:
                 grid = [[Id + dt * D, C], [dt * B, A]]
-            U = lasy.tensor_from_grid(grid, labels=['wL', 'p', 'wR', 'p*'])
+            U = lasy.tensor_from_grid(grid, ['wL', 'wR'])
             assert 'Id' in U.get_leg('wL').summand_labels
             assert 'Id' in U.get_leg('wR').summand_labels
             U_list.append(U)
@@ -1216,6 +1216,7 @@ class MPO(MPSGeometry):
         # TODO: Might be worth implementing?
         raise NotImplementedError('Could be implemented using MPOEnvironmentBuilder')
 
+    # Order chosen on purpose; optimal for chi >> w, d.
     _variance_LP_contraction = lasy.PlanarDiagram(
         tensors='LP[vR*, wR2, wR1, vR], Bk[vL, p, vR], W1[wL, p, wR, p*], W2[wL, p, wR, p*], Bb[vR*, p*, vL*]',
         definition=(
@@ -1226,6 +1227,7 @@ class MPO(MPSGeometry):
             'Bb:vR* -> vR*'
         ),
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR', 'wR1', 'wR2'], d=['p', 'p*']),
+        order='LP @ Bb, LP @ W2, LP @ W1, LP @ Bk',
     )
 
     def variance(self, psi: MPS, exp_val: float | complex | None = None) -> float | complex:
@@ -2142,7 +2144,6 @@ class MPO(MPSGeometry):
         summand labels of `self` and `other` can not collide; only ``'IdL'`` and ``'IdR'`` are set
         as labels of the rows / columns of the result.
         """
-        labels = ['wL', 'p', 'wR', 'p*']
         Ws = []
         for W1, W2 in zip(self._W, other._W):
             Id = _identity_cell(W1)
@@ -2200,26 +2201,25 @@ class MPO(MPSGeometry):
             grid = [[full_grid[r][c] for c in keep_cols] for r in keep_rows]
             row_labels = [rows[r][0] if rows[r][0] != 'o' else '' for r in keep_rows]  # '' = no label
             col_labels = [cols[c][0] if cols[c][0] != 'o' else '' for c in keep_cols]
-            Ws.append(lasy.tensor_from_grid(grid, labels=labels, row_labels=row_labels, col_labels=col_labels))
+            Ws.append(lasy.tensor_from_grid(grid, ['wL', 'wR'], stack_labels=(row_labels, col_labels)))
         return Ws
 
     def _add_Ws_block_diagonal(self, other: MPO) -> list[lasy.Tensor]:
         """Tensors for ``self + other`` with the generic block-diagonal structure, see :meth:`__add__`."""
         L = self.L
         Ws = []
-        labels = ['wL', 'p', 'wR', 'p*']
         for i in range(L):
             cells1, cells2 = _grid_cells(self._W[i]), _grid_cells(other._W[i])
             if self.finite and i == 0:
                 grid = [cells1[0] + cells2[0]]
-                W = lasy.tensor_from_grid(grid, labels=labels, row_labels=['IdL'])
+                W = lasy.tensor_from_grid(grid, ['wL', 'wR'], stack_labels=(['IdL'], None))
             elif self.finite and i == L - 1:
                 grid = [[row[0]] for row in cells1] + [[row[0]] for row in cells2]
-                W = lasy.tensor_from_grid(grid, labels=labels, col_labels=['IdR'])
+                W = lasy.tensor_from_grid(grid, ['wL', 'wR'], stack_labels=(None, ['IdR']))
             else:
                 grid = [row + [None] * len(cells2[0]) for row in cells1]
                 grid += [[None] * len(cells1[0]) + row for row in cells2]
-                W = lasy.tensor_from_grid(grid, labels=labels)
+                W = lasy.tensor_from_grid(grid, ['wL', 'wR'])
             Ws.append(W)
         return Ws
 
@@ -2695,11 +2695,9 @@ class MPOGraph(MPSGeometry):
                 grid.append(row)
             W = lasy.tensor_from_grid(
                 grid,
-                ['wL', 'p', 'wR', 'p*'],
-                row_labels=[str(l) for l in labelsL],
-                col_labels=[str(l) for l in labelsR],
-                row_summands=[statesL[k] for k in labelsL],
-                col_summands=[statesR[k] for k in labelsR],
+                ['wL', 'wR'],
+                stack_labels=([str(l) for l in labelsL], [str(l) for l in labelsR]),
+                stack_summands=([statesL[k] for k in labelsL], [statesR[k] for k in labelsR]),
             )
             Ws.append(W)
 
@@ -2788,6 +2786,7 @@ class MPOEnvironment(BaseEnvironment):
 
     """
 
+    # Order chosen on purpose; optimal for chi >> w, d.
     LP_contraction = lasy.PlanarDiagram(
         tensors='LP[vR*, wR, vR], Bk[vL, p, vR], W[wL, p, wR, p*], Bb[vR*, p*, vL*]',
         definition=(
@@ -2797,7 +2796,9 @@ class MPOEnvironment(BaseEnvironment):
             'Bb:vR* -> vR*'
         ),
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR'], d=['p', 'p*']),
+        order='LP @ Bb, LP @ W, LP @ Bk',
     )
+    # Order chosen on purpose; optimal for chi >> w, d.
     RP_contraction = lasy.PlanarDiagram(
         tensors='RP[wL, vL*, vL], Bk[vL, p, vR], W[wL, p, wR, p*], Bb[vR*, p*, vL*]',
         definition=(
@@ -2807,6 +2808,7 @@ class MPOEnvironment(BaseEnvironment):
             'Bb:vL* -> vL*'
         ),
         dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR'], d=['p', 'p*']),
+        order='RP @ Bk, RP @ W, RP @ Bb',
     )
 
     def __init__(self, bra: MPS, H: MPO, ket: MPS, cache=None, **init_env_data):
@@ -3751,9 +3753,9 @@ class MPOTransferMatrix(lasy.sparse.LinearOperator):
     on the left or right by diagonalizing the transfer matrix.
     This is only needed for *infinite* range Hamiltonians; for finite range you can just use
     :meth:`MPOEnvironment.init_first_LP_last_RP` with ``start_env_sites=H.max_range``.
-    This class **assumes** that `H` is the sum of local terms such that the transfer matrix has
-    a Jordan Block form when the MPO leg is divided into :attr:`MPO.IdL`, :attr:`MPO.IdR` and the
-    rest.
+    This class **assumes** that `H` has the block-upper-triangular structure that results e.g.
+    from :class:`MPOGraph`, see :meth:`partition_W`. As a result, the transfer matrix has
+    a Jordan Block form.
 
     Parameters
     ----------

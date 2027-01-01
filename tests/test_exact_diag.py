@@ -447,6 +447,28 @@ def test_get_numpy_Hamiltonian(conserve, use_ED, J=1, g=4.3291):
     assert np.allclose(H_res, H_expect)
 
 
+@pytest.mark.parametrize('explicit_plus_hc', [False, True])
+@pytest.mark.parametrize('sparse', [False, True])
+def test_export_chiral_spin_hamiltonian(explicit_plus_hc, sparse, Jz=0.8, Jxx=0.42, muJ=0.6, hz=[0.23, 0.111]):
+    model = SpinChain(dict(L=2, Jz=Jz, Jx=Jxx, Jy=Jxx, muJ=muJ, hz=hz, explicit_plus_hc=explicit_plus_hc))
+
+    # H = Jz Sz.Sz + Jxx/2 (Sm.Sp + hc) + i/2 muJ (Sm.Sp - hc) - hz Sz.Id - hz Id.Sz
+    down_down, down_up, up_down, up_up = 0, 1, 2, 3
+    H = np.zeros((4, 4), complex)
+    H[up_up, up_up] = 0.25 * Jz - 0.5 * (hz[0] + hz[1])
+    H[up_down, up_down] = -0.25 * Jz - 0.5 * (hz[0] - hz[1])
+    H[down_up, down_up] = -0.25 * Jz - 0.5 * (-hz[0] + hz[1])
+    H[down_down, down_down] = 0.25 * Jz - 0.5 * (-hz[0] - hz[1])
+    H[down_up, up_down] = 0.5 * Jxx + 0.5j * muJ
+    H[up_down, down_up] = 0.5 * Jxx - 0.5j * muJ
+
+    if sparse:
+        result = exact_diag.get_scipy_sparse_Hamiltonian(model).toarray()
+    else:
+        result = exact_diag.get_numpy_Hamiltonian(model)
+    np.testing.assert_allclose(result, H, atol=1.0e-12, rtol=0.0)
+
+
 def _dense_tfi(L, J, g):
     """Transverse field Ising chain ``-J sum sx sx - g sum sz`` as a dense matrix, in the (down, up) basis."""
     sx = np.array([[0.0, 1.0], [1.0, 0.0]])
