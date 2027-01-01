@@ -2828,6 +2828,8 @@ class MPS(BaseMPSExpectationValue):
 
         """
         kwargs.setdefault('bc', lat.bc_MPS)
+        # dtype=object keeps labels, ints and 1D arrays as separate entries; necessary for the most
+        # general form of p_state containing different formats for different sites
         p_state = np.array(p_state, dtype=object)
         if p_state.ndim == len(lat.shape):  # == lat.dim + 1
             # tile to lattice shape
@@ -2880,14 +2882,16 @@ class MPS(BaseMPSExpectationValue):
     ) -> MPS:
         """Construct a matrix product state from a given product state.
 
-        Here, a product state is a state without entanglement between the sites, i.e., every
-        virtual bond carries a single symmetry sector of quantum dimension one with multiplicity
-        one. Hence, the local state on each site must lie in sectors of quantum dimension one.
-        This is always the case for Abelian symmetries and for groups it is equivalent to a dense
-        bond dimension of one. For non-Abelian symmetries, it rules out e.g. a single spin-1/2
+        A product state is a state with only one-dimensional virtual legs, such that there is no
+        entanglement between the individual sites. The local states on each site necessarily must
+        also be one-dimensional.
+
+        Note: More precisely, every virtual bond is allowed to carry only a single symmetry sector
+        of quantum dimension one with multiplicity one. For groups, this is equivalent to a dense
+        bond dimension of one, i.e., for non-Abelian symmetries, it rules out a single spin-1/2
         with ``SU(2)`` symmetry, but allows the ``'empty'`` and ``'full'`` states of a
-        :class:`~lasyten.sites.SpinHalfFermionSite` with ``conserve_S='SU(2)'``, or sectors like
-        the semion of a ``SU(2)_1`` anyon chain.
+        :class:`~lasyten.sites.SpinHalfFermionSite` with ``conserve_S='SU(2)'``. Sectors like the
+        semion of a ``SU(2)_1`` anyon model are also allowed.
 
         Parameters
         ----------
@@ -3182,7 +3186,8 @@ class MPS(BaseMPSExpectationValue):
             dimension reaches this value. For infinite systems, we evolve until *all* bond
             dimensions have reached this value.
         p_state : list of {int | str | 1D array}
-            Defines the product state to start from; one entry for each `site` of the MPS.
+            Defines the product state to start from, see :meth:`from_product_state` for more
+            details on the symmetry sector requirements.
             An entry of `str` type is translated to an `int` with the help of
             :meth:`~lasyten.models.degrees_of_freedom.Site.state_labels`.
             An entry of `int` type represents the physical index of the state to be used.
