@@ -2531,6 +2531,12 @@ class MPS(BaseMPSExpectationValue):
         # do a planar_permute_legs here to the best arrangement
         self._B = [lasy.planar_permute_legs(B.copy(deep=True, dtype=dtype), codomain=self._B_labels[:-1]) for B in Bs]
         if self.bc == 'finite':
+            vL_leg = self._B[0].get_leg('vL')
+            if not vL_leg.is_trivial:
+                raise ValueError(
+                    f'The left virtual leg of a finite MPS must be trivial, but has dimension {vL_leg.dim} and '
+                    f'sectors {[str(s) for s in vL_leg.sector_decomposition]}. '
+                )
             # the final bond must be trivial -> a non-trivial one becomes (part of) the total charge
             B_final = self._B[-1]
             if not B_final.get_leg('vR').is_trivial:
@@ -2909,7 +2915,8 @@ class MPS(BaseMPSExpectationValue):
             A single choice holds for all of the entries.
         chargeL : :class:`~lasyten.Sector`, optional
             Leg charge / symmetry sector at bond 0, which is purely conventional for Abelian
-            symmetries. Must have quantum dimension one. Chosen to be the trivial charge by default.
+            symmetries. Must have quantum dimension one. Chosen to be the trivial charge by default,
+            which is the only valid choice for finite boundary conditions.
         unit_cell_width : int, optional
             See :attr:`~tenpy.models.lattice.Lattice.mps_unit_cell_width`.
         device : str, optional
@@ -2924,7 +2931,8 @@ class MPS(BaseMPSExpectationValue):
         ------
         ValueError
             If an on-site state or `chargeL` lies in a sector of quantum dimension larger than one,
-            or if a local superposition mixes sectors yielding a superposition of virtual sectors.
+            if `chargeL` is non-trivial for finite boundary conditions, or if a local superposition
+            mixes sectors yielding a superposition of virtual sectors.
 
         Examples
         --------
@@ -3190,7 +3198,8 @@ class MPS(BaseMPSExpectationValue):
             A single choice holds for all of the entries.
         chargeL : :class:`~lasyten.Sector` or None
             Leg charge / symmetry sector at bond 0, which is purely conventional for Abelian
-            symmetries. Must have quantum dimension one. Chosen to be the trivial charge by default.
+            symmetries. Must have quantum dimension one. Chosen to be the trivial charge by default,
+            which is the only valid choice for finite boundary conditions.
         unit_cell_width : int, optional
             See :attr:`~tenpy.models.lattice.Lattice.mps_unit_cell_width`.
         device : str, optional
@@ -3271,10 +3280,10 @@ class MPS(BaseMPSExpectationValue):
             The data type of the tensors. By default, the data type is chosen to be float for
             symmetries with real topological data, and complex otherwise.
         chargeL : :class:`~lasyten.Sector` or :class:`~lasyten.spaces.ElementarySpace` or None
-            Symmetry sector or space at bond 0. A given sector is converted to a space containing
-            this sector with multiplicity one for finite boundary conditions. For segment boundary
-            conditions, the multiplicity is specified by `chis` instead. `None` (default) is
-            equivalent to specifying the trivial sector.
+            Symmetry sector or space at bond 0. Must be trivial for finite boundary conditions.
+            A given sector is converted to a space containing this sector with multiplicity one.
+            For segment boundary conditions, the multiplicity is specified by `chis` instead.
+            `None` (default) is equivalent to specifying the trivial sector.
         chargeR : :class:`~lasyten.Sector` or :class:`~lasyten.spaces.ElementarySpace` or None
             Symmetry sector or space at the final bond. Is ignored for infinite boundary conditions.
             A given sector is converted to a space containing this sector with multiplicity one for
@@ -3540,7 +3549,7 @@ class MPS(BaseMPSExpectationValue):
         legL : :class:`~lasyten.Sector` or :class:`~lasyten.spaces.ElementarySpace` or ``None``
             Symmetry sector or space at bond 0. A given sector is converted to a space containing
             this sector with multiplicity one. `None` (default) is equivalent to specifying the
-            trivial sector.
+            trivial sector, which is the only valid choice for finite boundary conditions.
         norm : float
             Norm of the resulting MPS.
         unit_cell_width : int, optional
