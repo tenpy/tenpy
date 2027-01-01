@@ -6991,15 +6991,10 @@ class MPS(BaseMPSExpectationValue):
         if U is not None:
             theta_other = lasy.tensors.partial_compose(theta_other, U, 'vL')
             last_B_other = lasy.planar_contraction(last_B_other, V, ['vR'], ['vL'])
-        Bs = [lasy.tensor_from_grid([[alpha * theta_self, beta * theta_other]], ['vL', 'vR'])]
+        Bs = [lasy.tensor_from_grid([alpha * theta_self, beta * theta_other], ['vR'])]
         for i in range(1, L - 1):
-            B_self = psi_self.get_B(i)
-            Bs.append(lasy.tensor_from_grid([[B_self, None], [None, other.get_B(i)]], ['vL', 'vR']))
-        Bs.append(lasy.tensor_from_grid([[last_B_self], [last_B_other]], ['vL', 'vR']))
-        # The outer legs are DirectSumSpaces with a single summand; replace them by that summand,
-        # which is an isomorphism. (The inner bonds are replaced in canonical_form_finite.)
-        Bs[0] = _project_onto_single_summand(Bs[0], 'vL')
-        Bs[-1] = _project_onto_single_summand(Bs[-1], 'vR')
+            Bs.append(lasy.tensor_from_grid([[psi_self.get_B(i), None], [None, other.get_B(i)]], ['vL', 'vR']))
+        Bs.append(lasy.tensor_from_grid([last_B_self, last_B_other], ['vL']))
         Ss = [
             lasy.DiagonalTensor.from_eye(
                 leg=B.get_leg('vL'),
@@ -9823,19 +9818,6 @@ def _normalize_sector(charge_sector, symmetry: lasy.Symmetry) -> lasy.Sector:
     if not valid:
         raise ValueError(f'invalid charge_sector {charge_sector!r}')
     return symmetry.trivial_sector
-
-
-def _project_onto_single_summand(B: lasy.SymmetricTensor, leg: str) -> lasy.SymmetricTensor:
-    """Replace a :class:`~lasyten.DirectSumSpace` `leg` with a single summand by that summand.
-
-    The projection onto the only summand is an isomorphism, i.e. no information is lost.
-    Other legs are returned unchanged.
-    """
-    space = B.get_leg(leg)
-    if not isinstance(space, lasy.DirectSumSpace):
-        return B
-    assert len(space.spaces) == 1, 'expected a single summand'
-    return lasy.apply_mask(B, space.projection_onto_summand(0, backend=B.backend, device=B.device), leg)
 
 
 def _real_if_close_nested(value, factor: float = 1.0):
