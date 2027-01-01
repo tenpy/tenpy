@@ -177,6 +177,7 @@ from ..tools import (
     svd_theta,
     to_array,
     to_iterable,
+    to_local_state,
 )
 from .terms import TermList
 
@@ -2990,29 +2991,20 @@ class MPS(BaseMPSExpectationValue):
         Bs = []
         for p_st, site in zip(p_state, sites):
             # the permutation from public to internal basis is applied in from_dense_block
-            if isinstance(p_st, str):
-                p_st = site.state_labels[p_st]  # translate labels into "int"
-            try:
-                iter(p_st)
-            except TypeError:
-                # just an int for p_st
-                charge_p = site.leg.idx_to_sector(p_st)
-                B = np.zeros((site.dim, 1, 1))
-                B[p_st, 0, 0] = 1.0
-            else:  # iter works
-                if len(p_st) != site.dim:
-                    raise ValueError('p_state incompatible with local dim:' + repr(p_st))
-                # look at all charges where p_st is nonzero and fuse them with the left charge,
-                # we must have unique fusion product on right leg if product state
-                charge_p = [site.leg.idx_to_sector(i) for i, p in enumerate(p_st) if p != 0]
-                # if the left and right virtual sectors have qdim 1, then charge_p must be unique
-                if not np.all([charge == charge_p[0] for charge in charge_p[1:]]):
-                    raise ValueError(
-                        f'p_state {p_st} incompatible with product state, product states require unique on-site sectors'
-                    )
-                charge_p = charge_p[0]
-                B = np.array(p_st).reshape((site.dim, 1, 1))
-            if not np.isclose(sym.qdim(charge_p), 1.0):
+            vec = to_local_state(site, p_st)
+            # look at all charges where p_st is nonzero and fuse them with the left charge,
+            # we must have unique fusion product on right leg if product state
+            charge_p = [site.leg.idx_to_sector(i) for i in np.nonzero(vec)[0]]
+            if len(charge_p) == 0:
+                raise ValueError(f'p_state {p_st!r} vanishes.')
+            # if the left and right virtual sectors have qdim 1, then charge_p must be unique
+            if not np.all([charge == charge_p[0] for charge in charge_p[1:]]):
+                raise ValueError(
+                    f'p_state {p_st} incompatible with product state, product states require unique on-site sectors'
+                )
+            charge_p = charge_p[0]
+            B = vec.reshape((site.dim, 1, 1))
+            if sym.qdim(charge_p) != 1:
                 raise ValueError(
                     f'on-site sector {charge_p} has quantum dimension {sym.qdim(charge_p)}, '
                     'but a product state requires a sector of quantum dimension 1.'
@@ -3068,25 +3060,11 @@ class MPS(BaseMPSExpectationValue):
         virtual_spaces = [lasy.ElementarySpace.from_defining_sectors(sym, [chargeL])]
         blocks = []
         for p_st, site in zip(p_state, sites):
-            num_states = site.leg.total_multiplicity
-            if isinstance(p_st, str):
-                p_st = site.state_labels[p_st]  # translate labels into "int"
-            try:
-                iter(p_st)
-            except TypeError:
-                # just an int for p_st
-                if not 0 <= p_st < num_states:
-                    raise ValueError(f'Index {p_st} out of range for {num_states} internal basis states')
-                vec = np.zeros(num_states)
-                vec[p_st] = 1.0
-            else:
-                vec = np.asarray(p_st)
-                if vec.shape != (num_states,):
-                    raise ValueError(
-                        f'p_state incompatible with the number of internal basis states {num_states}: {p_st!r}'
-                    )
+            vec = to_local_state(site, p_st)
             offsets = np.cumsum([0, *site.leg.multiplicities])
             nonzero = np.nonzero(vec)[0]
+            if len(nonzero) == 0:
+                raise ValueError(f'p_state {p_st!r} vanishes.')
             sector_idcs = sorted(set(np.searchsorted(offsets, nonzero, side='right') - 1))
             if not np.all([idx == sector_idcs[0] for idx in sector_idcs[1:]]):
                 raise ValueError(
@@ -9962,10 +9940,10 @@ def _weighted_sectors(sites: list[lasy.Site], p_state_list: np.ndarray) -> list[
     """The sectors in which the local states of a product state have weight, for :meth:`MPS.project_onto_charge_sector`.
 
     Returns, for each site, the sorted indices (into ``site.leg.sector_decomposition``) of the sectors in which
-    ``p_state_list[i]`` is nonzero. Checks the shape of `p_state_list` (see :func:`_num_local_basis_states`) and that
-    these sectors have quantum dimension one; sectors without weight may have any quantum dimension.
+    ``p_state_list[i]`` is nonzero. Checks the shape of `p_state_list` (see ``Site.num_states``) and that these
+    sectors have quantum dimension one; sectors without weight may have any quantum dimension.
     """
-    num_states = [_num_local_basis_states(site) for site in sites]
+    num_states = [site.num_states for site in sites]
     if len(set(num_states)) != 1 or p_state_list.shape != (len(sites), num_states[0]):
         raise ValueError(
             f'p_state_list of shape {p_state_list.shape} incompatible with {len(sites)} sites with '
