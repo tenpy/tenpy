@@ -2527,7 +2527,7 @@ class MPS(BaseMPSExpectationValue):
                 else:
                     B_final = lasy.HiddenLegTensor(B_final, [vR_charge_label])
                 self._B[-1] = _merge_charge_legs(B_final, _charge_leg_labels(B_final), '!' + MPS_TOTAL_CHARGE_LABEL)
-        if any(not np.isclose(B.get_leg(l).dim, 1.0) for B in self._B for l in _charge_leg_labels(B)):
+        if any(B.get_leg(l).dim != 1 for B in self._B for l in _charge_leg_labels(B)):
             warnings.warn(
                 'MPS has a higher-dimensional total charge and corresponds to a density matrix, not a pure state!'
             )
@@ -2965,7 +2965,7 @@ class MPS(BaseMPSExpectationValue):
             chargeL = sym.trivial_sector
         else:
             assert sym.is_valid_sector(chargeL), f'{chargeL} is not a valid charge sector of the symmetry {sym}'
-        if not np.isclose(sym.qdim(chargeL), 1.0):
+        if sym.qdim(chargeL) != 1:
             raise ValueError(
                 f'chargeL={chargeL} has quantum dimension {sym.qdim(chargeL)}, but a product state '
                 'requires a sector of quantum dimension 1.'
@@ -3093,7 +3093,7 @@ class MPS(BaseMPSExpectationValue):
                     f'p_state {p_st} incompatible with product state, product states require unique on-site sectors'
                 )
             charge_p = site.leg.sector_decomposition[sector_idcs[0]]
-            if not np.isclose(sym.qdim(charge_p), 1.0):
+            if sym.qdim(charge_p) != 1:
                 raise ValueError(
                     f'on-site sector {charge_p} has quantum dimension {sym.qdim(charge_p)}, '
                     'but a product state requires a sector of quantum dimension 1.'
@@ -4315,7 +4315,7 @@ class MPS(BaseMPSExpectationValue):
         # also checks qdims of relevant sectors and shape of p_state_list
         weighted_sectors = _weighted_sectors(sites, p_state_list)
         # discard higher qdim sectors to make sure every charge_tree input actually reduces to Abelian sectors
-        charge_tree = [[s for s in sectors if np.isclose(sym.qdim(s), 1.0)] for sectors in charge_tree]
+        charge_tree = [[s for s in sectors if sym.qdim(s) == 1] for sectors in charge_tree]
         if dtype is None:
             np_dtype = np.result_type(p_state_list.dtype, np.float64)
         else:
@@ -5444,7 +5444,7 @@ class MPS(BaseMPSExpectationValue):
         for B in self._B:
             for label in _charge_leg_labels(B):
                 leg = B.get_leg(label)
-                if not np.isclose(leg.dim, 1.0):
+                if leg.dim != 1:
                     raise NotImplementedError('Only implemented for total charge legs with dim 1.')
                 # the charge leg points towards the tensor (like vR) -> the charge is the dual sector
                 charge = leg.dual.sector_decomposition[0]
@@ -5493,9 +5493,9 @@ class MPS(BaseMPSExpectationValue):
                 break
             h_dim = np.prod([self._B[i].get_leg(l).dim for l in labels])  # dim of the merged charge leg
             canonical = self.form[i] is not None and self.form[i + 1] is not None
-            B = self.get_B(i, 'B') if not np.isclose(h_dim, 1.0) and canonical else self._B[i]
+            B = self.get_B(i, 'B') if h_dim != 1 and canonical else self._B[i]
             B = _merge_charge_legs(B, labels, tmp_label)
-            if np.isclose(h_dim, 1.0):
+            if h_dim == 1:
                 # exact relabeling of the bond: move through the singular values to keep them consistent
                 S = self._S[i + 1]
                 S_dtype = S.dtype
@@ -9434,7 +9434,7 @@ class InitialStateBuilder:
             p_state = self.options.get('product_state', None)  # only optional
         if p_state is None:
             # equal superposition product state
-            p_state = np.ones((lat.N_sites, _num_local_basis_states(sites[0])))
+            p_state = np.ones((lat.N_sites, sites[0].num_states))
         self.check_filling(p_state)
         # sites must all be the same, however an error would be raised anyways in :meth:`project_onto_charge_sector`
         psi = MPS.project_onto_charge_sector(sites, p_state, charge_sector=charge_sector, dtype=dtype, bc=lat.bc_MPS)
@@ -9754,7 +9754,7 @@ def _different_total_charges(bra: MPS, ket: MPS) -> bool:
         return False
     for psi in [bra, ket]:
         leg = psi.total_charge_leg
-        if leg is not None and not np.isclose(leg.dim, 1.0):
+        if leg is not None and leg.dim != 1:
             return False
     return bra.get_total_charge() != ket.get_total_charge()
 
@@ -9791,7 +9791,7 @@ def _merge_charge_legs(B: lasy.HiddenLegTensor, labels: list[str], new_label: st
     else:
         B.labels.update({labels[0]: new_label[1:]})
     B = lasy.move_leg(B, new_label[1:], domain_pos=0, bend_right=False)
-    if len(labels) > 1 and np.isclose(B.get_leg(new_label[1:]).dim, 1.0):
+    if len(labels) > 1 and B.get_leg(new_label[1:]).dim == 1:
         B = lasy.flatten_pipe_leg(B, new_label[1:])  # such that equal charges give equal legs
     return lasy.HiddenLegTensor(B, [new_label[1:], *other_hidden])
 
@@ -9816,18 +9816,6 @@ def _permute_theta_for_svd(theta: lasy.Tensor, charge_leg_right: bool) -> lasy.T
     if charge_leg_right:
         return lasy.planar_permute_legs(theta, codomain=['vL', 'p0'], domain=hidden[::-1] + ['vR', 'p1'])
     return lasy.planar_permute_legs(theta, codomain=hidden + ['vL', 'p0'], domain=['vR', 'p1'])
-
-
-def _num_local_basis_states(site: lasy.Site) -> int:
-    """The number of entries of a local state vector on `site`, see :meth:`MPS.from_product_state`.
-
-    For symmetries that can be dropped, local states are given in the public basis with ``site.dim`` entries.
-    Otherwise, they are given in the internal basis, which enumerates the ``site.leg.total_multiplicity`` copies
-    of the sectors.
-    """
-    if site.symmetry.can_be_dropped:
-        return site.dim
-    return site.leg.total_multiplicity
 
 
 def _normalize_sector(charge_sector, symmetry: lasy.Symmetry) -> lasy.Sector:
@@ -9990,7 +9978,7 @@ def _weighted_sectors(sites: list[lasy.Site], p_state_list: np.ndarray) -> list[
             raise ValueError(f'The local state on site {i:d} vanishes.')
         for k in ks:
             sector = site.leg.sector_decomposition[k]
-            if not np.isclose(site.symmetry.qdim(sector), 1.0):
+            if site.symmetry.qdim(sector) != 1:
                 raise ValueError(
                     f'The local state on site {i:d} has weight in the sector {sector} with quantum dimension '
                     f'{site.symmetry.qdim(sector)}, but projecting onto a charge sector requires all sectors '
