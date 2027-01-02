@@ -114,8 +114,9 @@ def test_mixed_hubbard(conserve_S):
 
     if conserve_S == 'SU2':
         site, *_ = M.lattice.unit_cell
-        psi = MPS.from_singlets(
-            site, L=Lx * Ly, pairs=[(0, 1), (2, 3), (4, 5)], unit_cell_width=M.lattice.mps_unit_cell_width
+        # spin singlets of two electrons, with a particle number 2 each
+        psi = MPS.from_antisymmetrized_dimers(
+            [site] * (Lx * Ly), [(0, 1), (2, 3), (4, 5)], 'up', 'down', unit_cell_width=M.lattice.mps_unit_cell_width
         )
     else:
         product_state = [[['full'], ['empty'], ['full']],

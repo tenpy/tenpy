@@ -464,8 +464,8 @@ def test_dmrg_excited(eps=1.0e-12):
     assert abs(abs(ov) - 1.0) < eps  # unique groundstate: finite size gap!
     # and a third one to check with 2 eigenstates
     # note: different initial state necessary, otherwise H is 0
-    psi2 = mps.MPS.from_singlets(
-        psi0.sites[0], L, [(0, 1), (2, 3), (4, 5), (6, 7)], bc=bc, unit_cell_width=M.lattice.mps_unit_cell_width
+    psi2 = mps.MPS.from_antisymmetrized_dimers(
+        [psi0.sites[0]] * L, [(0, 1), (2, 3), (4, 5), (6, 7)], bc=bc, unit_cell_width=M.lattice.mps_unit_cell_width
     )
     eng2 = dmrg.TwoSiteDMRGEngine(psi2, M, dmrg_pars, orthogonal_to=[psi0, psi1])
     E2, psi2 = eng2.run()

@@ -91,7 +91,9 @@ def test_mps_add():
     npt.assert_almost_equal(psi_sum.overlap(psi1), 0.5**0.5)
     npt.assert_almost_equal(psi_sum.overlap(psi2), -(0.5**0.5))
     # check overlap with singlet state
-    psi = mps.MPS.from_singlets(s, 4, [(1, 2)], lonely=[0, 3], up=u, down=d, bc='finite', unit_cell_width=4)
+    psi = mps.MPS.from_antisymmetrized_dimers(
+        [s] * 4, [(1, 2)], a=u, b=d, lonely=[0, 3], c='up', bc='finite', unit_cell_width=4
+    )
     npt.assert_almost_equal(psi_sum.overlap(psi), 1.0)
 
     psi2_prime = mps.MPS.from_product_state([s] * 4, [u, u, u, u], bc='finite', unit_cell_width=4)
@@ -167,7 +169,9 @@ def test_singlet_mps():
     L = 2 * len(pairs) + len(lonely)
     print('singlet pairs: ', pairs)
     print('lonely sites: ', lonely)
-    psi = mps.MPS.from_singlets(spin_half, L, pairs, lonely=lonely, lonely_state=u, bc='finite', unit_cell_width=L)
+    psi = mps.MPS.from_antisymmetrized_dimers(
+        [spin_half] * L, pairs, lonely=lonely, c=u, bc='finite', unit_cell_width=L
+    )
     psi.test_sanity()
     print('chi = ', psi.chi)
     assert np.all(2**bond_singlets == np.array(psi.chi))
@@ -232,7 +236,7 @@ def test_singlet_mps_SU2():
     pairs = [(0, 3), (1, 6), (2, 5), (4, 7)]
     bond_singlets = np.array([1, 2, 3, 2, 3, 2, 1])
     L = 8
-    psi = mps.MPS.from_singlets(s, L, pairs, bc='finite', unit_cell_width=L)
+    psi = mps.MPS.from_singlets([s] * L, pairs, bc='finite', unit_cell_width=L)
     psi.test_sanity()
     assert np.linalg.norm(psi.norm_test()) < 1.0e-13
     npt.assert_almost_equal(psi.norm, 1.0)
@@ -240,27 +244,32 @@ def test_singlet_mps_SU2():
     npt.assert_array_almost_equal(psi.entanglement_entropy() / np.log(2), bond_singlets, 12)
     for (i, j), SiSj in _spin_spin_correlations(psi, s, L).items():
         npt.assert_almost_equal(SiSj, -0.75 if (i, j) in pairs else 0.0)
-    # the dense two-site state is (|up down> - |down up>)/sqrt(2)
-    psi2 = mps.MPS.from_singlets(s, 2, [(0, 1)], unit_cell_width=2)
+    # the dense two-site state is (|up down> - |down up>)/sqrt(2); from_singlets fixes it only up to a phase
+    psi2 = mps.MPS.from_antisymmetrized_dimers([s] * 2, [(0, 1)], 'up', 'down', unit_cell_width=2)
     theta = np.asarray(psi2.get_theta(0, 2).to_numpy()).reshape(2, 2)
     u, d = s.state_labels['up'], s.state_labels['down']
     expect = np.zeros((2, 2))
     expect[u, d], expect[d, u] = 0.5**0.5, -(0.5**0.5)
     npt.assert_array_almost_equal(theta, expect)
+    psi3 = mps.MPS.from_singlets([s] * 2, [(0, 1)], unit_cell_width=2)
+    npt.assert_almost_equal(abs(complex(psi3.overlap(psi2))), 1.0)
 
     # infinite: the pair (3, 4) crosses the unit cell boundary
-    psi = mps.MPS.from_singlets(s, 4, [(1, 2), (3, 4)], bc='infinite', unit_cell_width=4)
+    psi = mps.MPS.from_singlets([s] * 4, [(1, 2), (3, 4)], bc='infinite', unit_cell_width=4)
     psi.test_sanity()
     npt.assert_array_almost_equal(psi.entanglement_entropy() / np.log(2), [1, 0, 1, 0], 12)
     SiSj = lasy.couplings.heisenberg_coupling([s] * 2)
     npt.assert_array_almost_equal(psi.expectation_value(SiSj), [0.0, -0.75, 0.0, -0.75])
 
 
-def test_singlet_mps_SU2_fermions():
+def test_antisymmetrized_dimers_SU2_fermions():
+    # the spin singlets of two electrons have a non-trivial total charge (particle number 2)
     for conserve_N in ['N', 'parity']:
         for lonely in ['empty', 'full']:
             f = lasy.sites.SpinHalfFermionSite(conserve_N=conserve_N, conserve_S='SU(2)')
-            psi = mps.MPS.from_singlets(f, 5, [(0, 1), (2, 4)], lonely=[3], lonely_state=lonely, unit_cell_width=5)
+            psi = mps.MPS.from_antisymmetrized_dimers(
+                [f] * 5, [(0, 1), (2, 4)], 'up', 'down', lonely=[3], c=lonely, unit_cell_width=5
+            )
             psi.test_sanity()
             assert psi.is_gauged
             npt.assert_almost_equal(psi.norm, 1.0)
@@ -270,78 +279,182 @@ def test_singlet_mps_SU2_fermions():
             npt.assert_array_almost_equal(psi.expectation_value('Ntot'), [1, 1, 1, n, 1])
 
 
-def test_singlet_mps_errors():
+def test_dimer_mps_errors():
     s = lasy.sites.SpinSite(S=0.5, conserve='SU(2)')
+    s1 = lasy.sites.SpinSite(S=1, conserve='SU(2)')
+    sz = lasy.sites.SpinSite(S=0.5, conserve='Sz')
+    # the trivial sector appears twice for Sz (|up down>, |down up>) and never for spin-1/2 x spin-1
+    with pytest.raises(ValueError, match='appears 2 times'):
+        mps.MPS.from_singlets([sz] * 2, [(0, 1)], unit_cell_width=2)
+    with pytest.raises(ValueError, match='appears 0 times'):
+        mps.MPS.from_singlets([s, s1], [(0, 1)], unit_cell_width=2)
+    with pytest.raises(ValueError, match='does not allow lonely sites'):
+        mps.MPS.from_singlets([s] * 3, [(0, 1)], unit_cell_width=3)
+    # a lonely spin-1/2 is not a state of quantum dimension 1
     with pytest.raises(ValueError, match='quantum dimension'):
-        mps.MPS.from_singlets(s, 3, [(0, 1)], lonely=[2])  # lonely spin-1/2 is not a product state
-    # 'empty' (quantum dimension 1) x 'up' (spin 1/2) contains no sector of quantum dimension 1
+        mps.MPS.from_antisymmetrized_dimers([s] * 3, [(0, 1)], lonely=[2], c='up', unit_cell_width=3)
+    with pytest.raises(ValueError, match='required for lonely sites'):
+        mps.MPS.from_antisymmetrized_dimers([sz] * 3, [(0, 1)], lonely=[2], unit_cell_width=3)
+    with pytest.raises(ValueError, match='vanishes'):
+        mps.MPS.from_antisymmetrized_dimers([sz] * 2, [(0, 1)], 'up', 'up', unit_cell_width=2)
+    # (|up down> - |down up>)/sqrt(2) is no singlet for a spin-1
+    with pytest.raises(ValueError, match='single sector of quantum dimension 1'):
+        mps.MPS.from_antisymmetrized_dimers([s1] * 2, [(0, 1)], 'up', 'down', unit_cell_width=2)
+    # 'empty' (quantum dimension 1) x 'up' (spin 1/2) is no state of quantum dimension 1
     f = lasy.sites.SpinHalfFermionSite(conserve_N='N', conserve_S='SU(2)')
-    with pytest.raises(ValueError, match='sectors of quantum dimension 1'):
-        mps.MPS.from_singlets(f, 2, [(0, 1)], up='empty', down='up')
-    with pytest.raises(ValueError, match='singlet_sector'):
-        mps.MPS.from_singlets(s, 2, [(0, 1)], singlet_sector=s.leg.sector_decomposition[0])  # spin 1/2, not 0
+    with pytest.raises(ValueError, match='single sector of quantum dimension 1'):
+        mps.MPS.from_antisymmetrized_dimers([f] * 2, [(0, 1)], 'empty', 'up', unit_cell_width=2)
+    singlet = lasy.SymmetricTensor.from_block_func(np.ones, [s.leg, s.leg], None, s.backend, ['p0', 'p1'])
+    with pytest.raises(ValueError, match="leg 'p0' of `dimer_state` does not match"):
+        mps.MPS.from_dimers([sz] * 2, [(0, 1)], singlet, unit_cell_width=2)
+    with pytest.raises(ValueError, match='`monomer_state` is required'):
+        mps.MPS.from_dimers([s] * 3, [(0, 1)], singlet, lonely=[2], unit_cell_width=3)
+    with pytest.raises(ValueError, match='needs one entry for each'):
+        mps.MPS.from_dimers([s] * 4, [(0, 1), (2, 3)], [singlet], unit_cell_width=4)
 
 
 def test_singlet_mps_SU2_spin1():
-    # 'up' and 'down' select the spin-1 multiplets, the singlet is sum_m (-1)**(1-m) |m, -m> / sqrt(3)
+    # the spin-1 singlet sum_m (-1)**(1-m) |m, -m> / sqrt(3), up to a phase
     s1 = lasy.sites.SpinSite(S=1, conserve='SU(2)')
-    psi = mps.MPS.from_singlets(s1, 4, [(0, 1), (2, 3)], unit_cell_width=4)
+    psi = mps.MPS.from_singlets([s1] * 4, [(0, 1), (2, 3)], unit_cell_width=4)
     psi.test_sanity()
     assert np.max(np.abs(psi.norm_test())) < 1.0e-13
     npt.assert_array_almost_equal(psi.entanglement_entropy() / np.log(3), [1, 0, 1], 12)
     SiSj = lasy.couplings.heisenberg_coupling([s1] * 2)
     npt.assert_array_almost_equal(psi.expectation_value(SiSj), [-2, 0, -2])
-    psi2 = mps.MPS.from_singlets(s1, 4, [(0, 1), (2, 3)], unit_cell_width=4, singlet_sector=s1.symmetry.trivial_sector)
-    npt.assert_almost_equal(psi.overlap(psi2), 1.0)
 
 
-def test_singlet_mps_different_sectors():
-    # the singlet of two different multiplets a = (spin 1/2, q=1) and b = (spin 1/2, q=-1)
+def test_singlet_mps_different_sites():
+    # non-identical sites with the multiplets a = (spin 1/2, q=1) and b = (spin 1/2, q=-1) = dual(a)
     su2 = lasy.sites.SpinSite(S=0.5, conserve='SU(2)').symmetry.factors[0]
     sym = lasy.Symmetry([su2, lasy.U1()])
     a, b = lasy.Sector([1, 0, 1]), lasy.Sector([1, 0, -1])
-    leg = lasy.ElementarySpace(sym, [b, a], [1, 1])
-    site = lasy.Site(leg)
-    sectors = [leg.idx_to_sector(i) for i in range(leg.dim)]
-    idcs_a = [i for i in range(leg.dim) if sectors[i] == a]
-    idcs_b = [i for i in range(leg.dim) if sectors[i] == b]
-    psi = mps.MPS.from_singlets(site, 2, [(0, 1)], up=idcs_a[0], down=idcs_b[0], unit_cell_width=2)
+    site_a = lasy.Site(lasy.ElementarySpace(sym, [a], [1]))
+    site_b = lasy.Site(lasy.ElementarySpace(sym, [b], [1]))
+    psi = mps.MPS.from_singlets([site_a, site_b, site_a, site_b], [(0, 1), (2, 3)], unit_cell_width=4)
     psi.test_sanity()
     assert psi.total_charge_leg is None  # a x b -> trivial sector
-    npt.assert_array_almost_equal(psi.entanglement_entropy() / np.log(2), [1], 12)
-    theta = np.asarray(psi.get_theta(0, 2).to_numpy()).reshape(leg.dim, leg.dim)
-    npt.assert_almost_equal(np.linalg.norm(theta), 1.0)
-    # site 0 is in multiplet a, site 1 in multiplet b, maximally entangled
-    npt.assert_array_almost_equal(theta[np.ix_(idcs_b, range(leg.dim))], 0.0)
-    npt.assert_array_almost_equal(theta[np.ix_(range(leg.dim), idcs_a)], 0.0)
-    npt.assert_array_almost_equal(np.linalg.svd(theta[np.ix_(idcs_a, idcs_b)])[1], [0.5**0.5] * 2)
-    # a x a -> (spin 0, q=2): a singlet with a non-trivial total charge
-    psi = mps.MPS.from_singlets(site, 2, [(0, 1)], up=idcs_a[0], down=idcs_a[1], unit_cell_width=2)
+    npt.assert_array_almost_equal(psi.entanglement_entropy() / np.log(2), [1, 0, 1], 12)
+    theta = np.asarray(psi.get_theta(0, 2).to_numpy()).reshape(2, 2)
+    npt.assert_array_almost_equal(np.linalg.svd(theta)[1], [0.5**0.5] * 2)
+    # a x a -> (spin 0, q=2): the antisymmetrized dimer of the two states of the multiplet a has a non-trivial charge
+    psi = mps.MPS.from_antisymmetrized_dimers([site_a] * 2, [(0, 1)], 0, 1, unit_cell_width=2)
     assert psi.get_total_charge() == lasy.Sector([0, 0, 2])
     npt.assert_array_almost_equal(psi.entanglement_entropy() / np.log(2), [1], 12)
 
 
-def test_singlet_mps_anyons():
-    # Fibonacci anyons: tau x tau -> 1, with entanglement log(phi) per singlet
+def test_from_dimers():
+    f = lasy.sites.SpinHalfFermionSite(conserve_N='N', conserve_S='SU(2)')
+    s = lasy.sites.SpinSite(S=0.5, conserve='SU(2)')
+    # a charged dimer state, once with an explicit and once with a hidden charge leg
+    charge = lasy.ElementarySpace.from_defining_sectors(f.symmetry, [lasy.Sector([0, 0, 2, 0])])
+    dimer = lasy.SymmetricTensor.from_block_func(np.ones, [f.leg, f.leg], [charge], f.backend, ['p0', 'p1', 'q'])
+    psi = mps.MPS.from_dimers([f] * 2, [(0, 1)], dimer, unit_cell_width=2)
+    psi_hidden = mps.MPS.from_dimers([f] * 2, [(0, 1)], lasy.HiddenLegTensor(dimer, ['q']), unit_cell_width=2)
+    psi.test_sanity()
+    assert psi.get_total_charge() == lasy.Sector([0, 0, 2, 0])
+    npt.assert_almost_equal(complex(psi.overlap(psi_hidden)), 1.0)
+    # `pairs` can be any iterable
+    for method in [mps.MPS.from_singlets, mps.MPS.from_antisymmetrized_dimers]:
+        psi = method([s] * 4, ((i, i + 1) for i in [0, 2]), unit_cell_width=4)
+        npt.assert_array_almost_equal(psi.entanglement_entropy() / np.log(2), [1, 0, 1], 12)
+    # different dimer states (one per pair) and an explicit monomer state: the spin singlet of two electrons with
+    # an explicit charge leg, |empty empty> (the unique state in the trivial sector) and an empty lonely site
+    u, d = f.state_labels['up'], f.state_labels['down']
+    coeffs = np.zeros((f.dim, f.dim, 1))
+    coeffs[u, d, 0], coeffs[d, u, 0] = 0.5**0.5, -(0.5**0.5)
+    block = f.backend.block_backend.block_from_ndarray(coeffs, dtype=lasy.Dtype.float64, device=f.default_device)
+    spin_singlet = lasy.SymmetricTensor.from_dense_block(
+        block, [f.leg, f.leg], [charge], f.backend, labels=['p0', 'p1', 'q'], understood_braiding=True
+    )
+    empty_empty = lasy.SymmetricTensor.from_block_func(np.ones, [f.leg, f.leg], None, f.backend, ['p0', 'p1'])
+    block = f.backend.block_backend.block_from_ndarray(
+        np.eye(f.dim)[f.state_labels['empty']], dtype=lasy.Dtype.float64, device=f.default_device
+    )
+    empty = lasy.SymmetricTensor.from_dense_block(block, [f.leg], [], f.backend, labels=['p'], understood_braiding=True)
+    psi = mps.MPS.from_dimers(
+        [f] * 5, [(0, 1), (2, 3)], [spin_singlet, empty_empty], lonely=[4], monomer_state=empty, unit_cell_width=5
+    )
+    psi.test_sanity()
+    assert np.max(np.abs(psi.norm_test())) < 1.0e-13
+    npt.assert_array_almost_equal(psi.expectation_value('Ntot'), [1, 1, 0, 0, 0])
+    npt.assert_array_almost_equal(psi.entanglement_entropy() / np.log(2), [1, 0, 0, 0], 12)
+
+    # Fibonacci anyons: tau x tau -> 1 as an explicit dimer state on the full site, and via from_singlets on a
+    # site with only tau (where the trivial sector appears once), with entanglement log(phi) per singlet
     fib = lasy.sites.FibonacciAnyonSite()
-    log_phi = np.log(fib.symmetry.qdim(fib.leg.sector_decomposition[1]))
+    sym = fib.symmetry
+    one, tau = fib.leg.sector_decomposition
+    log_phi = np.log(sym.qdim(tau))
+    X = lasy.FusionTree(sym, [tau, tau], one, [False, False], [], [0])
+    Y = lasy.FusionTree(sym, [], one, [], [], [])
+    tau_tau = lasy.SymmetricTensor.from_tree_pairs(
+        {(X, Y): np.ones((1, 1))}, [fib.leg, fib.leg], [], fib.backend, ['p0', 'p1'], dtype=lasy.Dtype.complex128
+    )
+    tau_site = lasy.Site(lasy.ElementarySpace(sym, [tau], [1]))
     for pairs, bc, expect in [
         ([(0, 1), (2, 3)], 'finite', [1, 0, 1]),
         ([(0, 3), (1, 2)], 'finite', [1, 2, 1]),
         ([(1, 2), (3, 4)], 'infinite', [1, 0, 1, 0]),
     ]:
-        psi = mps.MPS.from_singlets(fib, 4, pairs, up=1, down=1, bc=bc, unit_cell_width=4)
-        psi.test_sanity()
-        assert np.max(np.abs(psi.norm_test())) < 1.0e-13
-        npt.assert_array_almost_equal(psi.entanglement_entropy() / log_phi, expect, 12)
+        for psi in [
+            mps.MPS.from_dimers([fib] * 4, pairs, tau_tau, bc=bc, unit_cell_width=4),
+            mps.MPS.from_singlets([tau_site] * 4, pairs, bc=bc, unit_cell_width=4),
+        ]:
+            psi.test_sanity()
+            assert np.max(np.abs(psi.norm_test())) < 1.0e-13
+            npt.assert_array_almost_equal(psi.entanglement_entropy() / log_phi, expect, 12)
     with pytest.raises(NotImplementedError, match='symmetric braids'):
-        mps.MPS.from_singlets(fib, 4, [(0, 2), (1, 3)], up=1, down=1, unit_cell_width=4)  # crossing pairs
+        mps.MPS.from_singlets([tau_site] * 4, [(0, 2), (1, 3)], unit_cell_width=4)  # crossing pairs
+    with pytest.raises(ValueError, match='appears 2 times'):
+        mps.MPS.from_singlets([fib] * 2, [(0, 1)], unit_cell_width=2)  # 1 x 1 and tau x tau
 
+
+@pytest.mark.filterwarnings('ignore:MPS has a higher-dimensional total charge')
+def test_from_dimers_charge_with_qdim():
+    """The total charge of a dimer or monomer needs to be a unique sector, but may have quantum dimension != 1."""
+    fib = lasy.sites.FibonacciAnyonSite()
+    sym = fib.symmetry
+    one, tau = fib.leg.sector_decomposition
+    log_phi = np.log(sym.qdim(tau))
+    site = lasy.Site(lasy.ElementarySpace(sym, [tau], [1]))
+
+    def state(labels, sectors, multiplicities=None):
+        charge = lasy.ElementarySpace.from_defining_sectors(sym, sectors, multiplicities=multiplicities)
+        legs = [site.leg] * len(labels)
+        return lasy.SymmetricTensor.from_block_func(
+            np.ones, legs, [charge], site.backend, [*labels, 'q'], dtype=lasy.Dtype.complex128
+        )
+
+    neutral, charged = state(['p0', 'p1'], [one]), state(['p0', 'p1'], [tau])
+    monomer = state(['p'], [tau])
+    # a charge with quantum dimension != 1 on the last site; each dimer has entanglement log(phi)
+    for L, pairs, dimers, lonely, expect in [
+        (2, [(0, 1)], charged, [], [1]),
+        (4, [(0, 1), (2, 3)], [neutral, charged], [], [1, 0, 1]),
+        (3, [(0, 1)], neutral, [2], [1, 0]),
+    ]:
+        psi = mps.MPS.from_dimers([site] * L, pairs, dimers, lonely, monomer, unit_cell_width=L)
+        psi.test_sanity()
+        assert psi.is_gauged
+        assert psi.total_charge_leg.dual.sector_decomposition[0] == tau
+        assert np.max(np.abs(psi.norm_test())) < 1.0e-13
+        npt.assert_almost_equal(complex(psi.overlap(psi)), 1.0)
+        npt.assert_array_almost_equal(psi.entanglement_entropy() / log_phi, expect, 12)
+    # moving such a charge to the last site is not implemented yet
+    with pytest.raises(NotImplementedError, match='Moving total charge legs with dim > 1'):
+        mps.MPS.from_dimers([site] * 4, [(0, 1), (2, 3)], [charged, neutral], unit_cell_width=4)
+    # several sectors or several copies of a sector are not a unique charge
+    for charge in [([one, tau], [1, 1]), ([tau], [2]), ([one], [2])]:
+        with pytest.raises(ValueError, match='single sector with multiplicity one'):
+            mps.MPS.from_dimers([site] * 2, [(0, 1)], state(['p0', 'p1'], *charge), unit_cell_width=2)
+
+
+def test_antisymmetrized_dimers_anyons():
     # semions have quantum dimension 1: (|s 1> - |1 s>)/sqrt(2), with total charge s per unit cell
     semion = lasy.sites.AnyonSite(lasy.Symmetry([lasy.SU2_kAnyonCategory(1)]))
-    psi = mps.MPS.from_singlets(
-        semion, 2, [(0, 1)], up=1, down=0, bc='infinite', dtype=lasy.Dtype.complex128, unit_cell_width=2
-    )
+    c = lasy.Dtype.complex128
+    psi = mps.MPS.from_antisymmetrized_dimers([semion] * 2, [(0, 1)], 1, 0, bc='infinite', dtype=c, unit_cell_width=2)
     psi.test_sanity()
     assert np.max(np.abs(psi.norm_test())) < 1.0e-13
     npt.assert_array_almost_equal(psi.entanglement_entropy() / np.log(2), [0, 1], 12)
@@ -353,9 +466,8 @@ def test_singlet_mps_anyons():
     npt.assert_array_almost_equal(rolled.entanglement_entropy() / np.log(2), [1, 0], 12)
 
     L = 5
-    c = lasy.Dtype.complex128
-    psi = mps.MPS.from_singlets(
-        semion, L, [(0, 1), (2, 3)], up=1, down=0, lonely=[4], lonely_state=1, dtype=c, unit_cell_width=L
+    psi = mps.MPS.from_antisymmetrized_dimers(
+        [semion] * L, [(0, 1), (2, 3)], 1, 0, lonely=[4], c=1, dtype=c, unit_cell_width=L
     )
     psi.test_sanity()
 
@@ -654,7 +766,9 @@ def test_charge_fluctuations():
     L = 6
     pairs = [(0, 3), (2, 4)]
     lonely = [1, 5]
-    psi = mps.MPS.from_singlets(spin_half, L, pairs, lonely=lonely, lonely_state='up', bc='segment', unit_cell_width=L)
+    psi = mps.MPS.from_antisymmetrized_dimers(
+        [spin_half] * L, pairs, lonely=lonely, c='up', bc='segment', unit_cell_width=L
+    )
     # mps not yet gauged to zero qtotal!
     average_charge = np.array([psi.average_charge(b) for b in range(psi.L + 1)]).T
     charge_variance = np.array([psi.charge_variance(b) for b in range(psi.L + 1)]).T
@@ -680,9 +794,9 @@ def test_mps_swap():
     pairs = [(0, 1), (2, 3), (4, 5)]
     perm = rand_permutation(L)
     pairs_perm = [(perm[i], perm[j]) for i, j in pairs]
-    psi = mps.MPS.from_singlets(spin_half, L, pairs, bc='infinite', unit_cell_width=L)
+    psi = mps.MPS.from_antisymmetrized_dimers([spin_half] * L, pairs, bc='infinite', unit_cell_width=L)
     psi.permute_sites(perm)
-    psi_perm = mps.MPS.from_singlets(spin_half, L, pairs_perm, bc=psi.bc, unit_cell_width=L)
+    psi_perm = mps.MPS.from_antisymmetrized_dimers([spin_half] * L, pairs_perm, bc=psi.bc, unit_cell_width=L)
     ov = psi.overlap(psi_perm, understood_infinite=True)
     print(ov, psi.norm_test())
     assert abs(abs(ov) - 1.0) < 1.0e-10
@@ -691,16 +805,16 @@ def test_mps_swap():
     pairs = [(0, 3), (1, 5), (2, 4)]
     pairs_swap = [(0, 2), (1, 5), (3, 4)]
     print('singlet pairs: ', pairs)
-    psi = mps.MPS.from_singlets(spin_half, L, pairs, bc='finite', unit_cell_width=L)
-    psi_swap = mps.MPS.from_singlets(spin_half, L, pairs_swap, bc='finite', unit_cell_width=L)
+    psi = mps.MPS.from_antisymmetrized_dimers([spin_half] * L, pairs, bc='finite', unit_cell_width=L)
+    psi_swap = mps.MPS.from_antisymmetrized_dimers([spin_half] * L, pairs_swap, bc='finite', unit_cell_width=L)
     psi.swap_sites(2)
     assert abs(psi.overlap(psi_swap) - 1.0) < 1.0e-15
     # now test permutation
     # recover original psi
-    psi = mps.MPS.from_singlets(spin_half, L, pairs, bc='finite', unit_cell_width=L)
+    psi = mps.MPS.from_antisymmetrized_dimers([spin_half] * L, pairs, bc='finite', unit_cell_width=L)
     perm = rand_permutation(L)
     pairs_perm = [(perm[i], perm[j]) for i, j in pairs]
-    psi_perm = mps.MPS.from_singlets(spin_half, L, pairs_perm, bc='finite', unit_cell_width=L)
+    psi_perm = mps.MPS.from_antisymmetrized_dimers([spin_half] * L, pairs_perm, bc='finite', unit_cell_width=L)
     psi.permute_sites(perm)
     print(psi.overlap(psi_perm), psi.norm_test())
     assert abs(abs(psi.overlap(psi_perm)) - 1.0) < 1.0e-10
@@ -742,7 +856,7 @@ def test_TransferMatrix(chi=4, d=2):
 def test_compute_K():
     pytest.skip(_LEGACY)
     pairs = [(0, 1), (2, 3), (4, 5)]  # singlets on a 3x2 grid -> k_y = pi
-    psi = mps.MPS.from_singlets(spin_half, 6, pairs, bc='infinite', unit_cell_width=6)
+    psi = mps.MPS.from_antisymmetrized_dimers([spin_half] * 6, pairs, bc='infinite', unit_cell_width=6)
     psi.test_sanity()
     lat = Square(3, 2, spin_half, order='default', bc_MPS='infinite', bc='periodic')
     U, W, q, ov, te = psi.compute_K(lat)
@@ -805,11 +919,11 @@ def test_canonical_form(bc, method):
 def test_apply_op(bc, eps=1.0e-13):
     pytest.skip(_LEGACY)
     s = site.SpinHalfSite(None)
-    psi0 = mps.MPS.from_singlets(s, 3, [(0, 2)], lonely=[1], bc=bc, lonely_state='up', unit_cell_width=3)
+    psi0 = mps.MPS.from_antisymmetrized_dimers([s] * 3, [(0, 2)], lonely=[1], c='up', bc=bc, unit_cell_width=3)
     # psi0 = 1/sqrt(2) ( | up up down> - | down up up> )
     psi1 = psi0.copy()
     psi1.apply_local_op(1, 'Sigmax', understood_infinite=True)  # unitary
-    psi1_expect = mps.MPS.from_singlets(s, 3, [(0, 2)], lonely=[1], bc=bc, lonely_state='down', unit_cell_width=3)
+    psi1_expect = mps.MPS.from_antisymmetrized_dimers([s] * 3, [(0, 2)], lonely=[1], c='down', bc=bc, unit_cell_width=3)
     psi1 = psi0.copy()
     psi1.apply_local_op(1, 'Sm', understood_infinite=True)  # non-unitary
     assert abs(psi1_expect.overlap(psi1, understood_infinite=True) - 1.0) < eps
@@ -951,7 +1065,9 @@ def test_mps_enlarge_chi_errors_leave_mps_unchanged():
 def test_group():
     pytest.skip(_LEGACY)
     s = site.SpinHalfSite(conserve='parity')
-    psi1 = mps.MPS.from_singlets(s, 6, [(1, 3), (2, 5)], lonely=[0, 4], bc='finite', unit_cell_width=6)
+    psi1 = mps.MPS.from_antisymmetrized_dimers(
+        [s] * 6, [(1, 3), (2, 5)], lonely=[0, 4], c='up', bc='finite', unit_cell_width=6
+    )
     psi2 = psi1.copy()
     print('group n=2')
     psi2.group_sites(n=2)
@@ -1013,7 +1129,9 @@ def test_fixes_issue_197():
 def test_expectation_value_term():
     pytest.skip(_LEGACY)
     s = spin_half
-    psi1 = mps.MPS.from_singlets(s, 6, [(1, 3), (2, 5)], lonely=[0, 4], bc='finite', unit_cell_width=6)
+    psi1 = mps.MPS.from_antisymmetrized_dimers(
+        [s] * 6, [(1, 3), (2, 5)], lonely=[0, 4], c='up', bc='finite', unit_cell_width=6
+    )
     ev = psi1.expectation_value_term([('Sz', 2), ('Sz', 3)])
     assert abs(0.0 - ev) < 1.0e-14
     ev = psi1.expectation_value_term([('Sz', 1), ('Sz', 3)])
@@ -1056,7 +1174,9 @@ def test_correlation_function():
     Pdown[s.state_labels['up'], s.state_labels['up']] = 0.0
     s.add_op('Pup', Pup, need_JW=False, hc='Pup')
     s.add_op('Pdown', Pdown, need_JW=False, hc='Pdown')
-    psi1 = mps.MPS.from_singlets(s, 6, [(1, 3), (2, 5)], lonely=[0, 4], bc='finite', unit_cell_width=6)
+    psi1 = mps.MPS.from_antisymmetrized_dimers(
+        [s] * 6, [(1, 3), (2, 5)], lonely=[0, 4], c='up', bc='finite', unit_cell_width=6
+    )
     corr1 = psi1.correlation_function('Sz', 'Sz')
     corr1_exact = 0.25 * np.array([[ 1.,  0.,  0.,  0.,  1.,  0.],
                                    [ 0.,  1.,  0., -1.,  0.,  0.],
@@ -1126,7 +1246,7 @@ def test_correlation_function():
 def test_expectation_value_multisite():
     pytest.skip(_LEGACY)
     s = spin_half
-    psi = mps.MPS.from_singlets(s, 6, [(0, 1), (2, 3), (4, 5)], lonely=[], bc='finite', unit_cell_width=6)
+    psi = mps.MPS.from_antisymmetrized_dimers([s] * 6, [(0, 1), (2, 3), (4, 5)], bc='finite', unit_cell_width=6)
     SpSm = npc.outer(s.Sp.replace_labels(['p', 'p*'], ['p0', 'p0*']), s.Sm.replace_labels(['p', 'p*'], ['p1', 'p1*']))
     psi1 = psi.copy()
     ev = psi.expectation_value(SpSm)
@@ -1227,7 +1347,9 @@ def test_sample_measurements(eps=1.0e-14, seed=5):
     spin_half = site.SpinHalfSite('Sz')
     u, d = spin_half.state_indices(['up', 'down'])
     spin_half.add_op('Pup', spin_half.Sz + 0.5 * spin_half.Id)
-    psi = mps.MPS.from_singlets(spin_half, 6, [(0, 1), (2, 5)], lonely=[3, 4], bc='finite', unit_cell_width=6)
+    psi = mps.MPS.from_antisymmetrized_dimers(
+        [spin_half] * 6, [(0, 1), (2, 5)], lonely=[3, 4], c='up', bc='finite', unit_cell_width=6
+    )
     rng = np.random.default_rng(seed)
     for i in range(4):
         sigmas, weight = psi.sample_measurements(3, 4, rng=rng)
