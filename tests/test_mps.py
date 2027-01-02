@@ -9,7 +9,7 @@ import pytest
 
 # from tenpy.algorithms import tebd
 # from tenpy.models.aklt import AKLTChain
-from tenpy.models.lattice import Chain, MultiSpeciesLattice, Square
+from tenpy.models.lattice import Chain, Ladder, MultiSpeciesLattice, Square
 from tenpy.models.xxz_chain import XXZChain2
 from tenpy.networks import mps, site
 from tenpy.networks.terms import TermList
@@ -480,6 +480,38 @@ def test_antisymmetrized_dimers_anyons():
     npt.assert_almost_equal(abs(complex(psi.overlap(ref))), 1.0)
 
 
+@pytest.mark.filterwarnings('ignore:MPS has a higher-dimensional total charge')
+def test_antisymmetrized_dimers_charge_with_qdim():
+    # For anyons, the total charge may have quantum dimension != 1 if it is the unique fusion outcome
+    fib = lasy.sites.FibonacciAnyonSite()
+    sym = fib.symmetry
+    one, tau = fib.leg.sector_decomposition
+    # (|1 tau> - |tau 1>)/sqrt(2) has the total charge tau
+    entropy = np.log(2) + 0.5 * np.log(sym.qdim(tau))
+    for L, pair, lonely, expect in [(2, (0, 1), [], [entropy]), (3, (1, 2), [0], [0, entropy])]:
+        psi = mps.MPS.from_antisymmetrized_dimers([fib] * L, [pair], 0, 1, lonely=lonely, c=0, unit_cell_width=L)
+        psi.test_sanity()
+        assert psi.total_charge_leg.dual.sector_decomposition[0] == tau
+        assert np.max(np.abs(psi.norm_test())) < 1.0e-13
+        npt.assert_array_almost_equal(psi.entanglement_entropy(), expect, 12)
+    # check the relative sign: orthogonal to |1 tau> + |tau 1>, equal weight on |1 tau> and |tau 1>
+    psi = mps.MPS.from_antisymmetrized_dimers([fib] * 2, [(0, 1)], 0, 1, unit_cell_width=2)
+    for coeffs, expect in [([[0, 1], [1, 0]], 0), ([[0, 1], [0, 0]], 0.5**0.5), ([[0, 0], [1, 0]], 0.5**0.5)]:
+        state = mps._state_tensor([fib] * 2, np.array(coeffs), ['p0', 'p1'])
+        other = mps.MPS.from_dimers([fib] * 2, [(0, 1)], state, unit_cell_width=2)
+        npt.assert_almost_equal(abs(complex(psi.overlap(other))), expect)
+    # a single tau
+    psi = mps.MPS.from_antisymmetrized_dimers([fib], [], lonely=[0], c=1, unit_cell_width=1)
+    assert psi.total_charge_leg.dual.sector_decomposition[0] == tau
+    # the charge tau of the pair would need to be moved to the last site
+    with pytest.raises(NotImplementedError, match='Moving total charge legs with dim > 1'):
+        mps.MPS.from_antisymmetrized_dimers([fib] * 3, [(0, 1)], 0, 1, lonely=[2], c=0, unit_cell_width=3)
+    # tau x tau = 1 + tau is not unique, here for two different copies of tau
+    two_taus = lasy.Site(lasy.ElementarySpace(sym, [tau], [2]))
+    with pytest.raises(ValueError, match='do not fuse to a unique total sector'):
+        mps.MPS.from_antisymmetrized_dimers([two_taus] * 2, [(0, 1)], 0, 1, unit_cell_width=2)
+
+
 @pytest.mark.parametrize(
     'S, p_state, expect',
     [
@@ -524,6 +556,45 @@ def test_product_state_non_abelian():
         mps.MPS.from_product_state([f] * 2, ['empty', 'empty'], chargeL=spin_half_sector, unit_cell_width=2)
     with pytest.raises(ValueError, match='quantum dimension'):
         mps.MPS.from_product_state([lasy.sites.SpinSite(S=0.5, conserve='SU(2)')], ['up'], unit_cell_width=1)
+
+
+def test_finite_mps_trivial_left_leg():
+    # Finite MPS have a trivial left leg, the charge is carried by the total charge on the last tensor
+    L = 4
+    site = lasy.sites.SpinSite(S=0.5, conserve='Sz')
+    sym = site.symmetry
+    charge = site.leg.idx_to_sector(site.state_labels['up'])
+    space = lasy.ElementarySpace.from_defining_sectors(sym, [charge])
+    p_state = ['up', 'down'] * (L // 2)
+    Bflat = [np.array([1.0, 0.0]).reshape(2, 1, 1), np.array([0.0, 1.0]).reshape(2, 1, 1)] * (L // 2)
+    err = 'left virtual leg of a finite MPS must be trivial'
+
+    with pytest.raises(ValueError, match=err):
+        mps.MPS.from_product_state([site] * L, p_state, chargeL=charge, unit_cell_width=L)
+    for chargeL in [charge, space]:
+        with pytest.raises(ValueError, match=err):
+            mps.MPS.from_Bflat([site] * L, Bflat, legL=chargeL, unit_cell_width=L)
+        # same charge on the left and right -> trivial total charge, but still not allowed
+        with pytest.raises(ValueError, match=err):
+            mps.MPS.from_desired_bond_dimension([site] * L, 3, chargeL=chargeL, chargeR=charge, unit_cell_width=L)
+    # symmetries that can not be dropped
+    semion = lasy.sites.AnyonSite(lasy.Symmetry([lasy.SU2_kAnyonCategory(1)]))
+    with pytest.raises(ValueError, match=err):
+        mps.MPS.from_product_state([semion] * L, [1, 1, 0, 0], chargeL=np.array([1]), unit_cell_width=L)
+
+    # the trivial sector can be given explicitly
+    psi = mps.MPS.from_product_state([site] * L, p_state, chargeL=sym.trivial_sector, unit_cell_width=L)
+    psi.test_sanity()
+    mps.MPS.from_Bflat([site] * L, Bflat, legL=sym.trivial_sector, unit_cell_width=L).test_sanity()
+    # a charge on the right becomes the total charge
+    psi = mps.MPS.from_desired_bond_dimension([site] * 3, 3, chargeR=charge, unit_cell_width=3)
+    psi.test_sanity()
+    assert psi.get_total_charge() == charge
+    # other boundary conditions allow a charge on the left
+    for bc in ['segment', 'infinite']:
+        psi = mps.MPS.from_product_state([site] * L, p_state, bc=bc, chargeL=charge, unit_cell_width=L)
+        psi.test_sanity()
+        assert psi.get_B(0).get_leg('vL') == space
 
 
 def test_product_state_anyons():
