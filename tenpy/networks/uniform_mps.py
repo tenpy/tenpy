@@ -581,7 +581,15 @@ class UniformMPS(MPS):
         raise NotImplementedError('Not valid for UniformMPS.')
 
     @classmethod
-    def from_singlets(cls, site, L, pairs, up='up', down='down', lonely=[], lonely_state='up', bc='finite'):
+    def from_dimers(cls, *args, **kwargs):
+        raise NotImplementedError('Not valid for UniformMPS.')
+
+    @classmethod
+    def from_antisymmetrized_dimers(cls, *args, **kwargs):
+        raise NotImplementedError('Not valid for UniformMPS.')
+
+    @classmethod
+    def from_singlets(cls, *args, **kwargs):
         raise NotImplementedError('Not valid for UniformMPS.')
 
     @property

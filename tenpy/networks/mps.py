@@ -177,6 +177,7 @@ from ..tools import (
     svd_theta,
     to_array,
     to_iterable,
+    to_local_state,
 )
 from .terms import TermList
 
@@ -216,6 +217,10 @@ __all__ = [
 #     MPS is of this form using the new property is_gauged.
 #     MPS.gauge_total_charge (which replaces the old gauge_total_charge and _gauge_compatible_vL_vR)
 #     restores this convention by moving all total charge legs to the last tensor and merging them.
+#   - MPS.from_singlets has a new signature and now creates the unique state in the trivial sector for
+#     each pair, without `up`, `down` or lonely sites. The states (|up down> - |down up>)/2**0.5 of the
+#     old from_singlets are now created by MPS.from_antisymmetrized_dimers. The new MPS.from_dimers
+#     allows arbitrary two-site states, given as tensors. All of them take a list of sites.
 
 
 # Explicit contraction orders, chosen on purpose; optimal for chi >> w, d (and w <= d for some W diagrams).
@@ -2530,6 +2535,12 @@ class MPS(BaseMPSExpectationValue):
         # do a planar_permute_legs here to the best arrangement
         self._B = [lasy.planar_permute_legs(B.copy(deep=True, dtype=dtype), codomain=self._B_labels[:-1]) for B in Bs]
         if self.bc == 'finite':
+            vL_leg = self._B[0].get_leg('vL')
+            if not vL_leg.is_trivial:
+                raise ValueError(
+                    f'The left virtual leg of a finite MPS must be trivial, but has dimension {vL_leg.dim} and '
+                    f'sectors {[str(s) for s in vL_leg.sector_decomposition]}. '
+                )
             # the final bond must be trivial -> a non-trivial one becomes (part of) the total charge
             B_final = self._B[-1]
             if not B_final.get_leg('vR').is_trivial:
@@ -2541,7 +2552,7 @@ class MPS(BaseMPSExpectationValue):
                 else:
                     B_final = lasy.HiddenLegTensor(B_final, [vR_charge_label])
                 self._B[-1] = _merge_charge_legs(B_final, _charge_leg_labels(B_final), '!' + MPS_TOTAL_CHARGE_LABEL)
-        if any(B.get_leg(l).dim > 1 for B in self._B for l in _charge_leg_labels(B)):
+        if any(B.get_leg(l).dim != 1 for B in self._B for l in _charge_leg_labels(B)):
             warnings.warn(
                 'MPS has a higher-dimensional total charge and corresponds to a density matrix, not a pure state!'
             )
@@ -2821,6 +2832,8 @@ class MPS(BaseMPSExpectationValue):
 
         """
         kwargs.setdefault('bc', lat.bc_MPS)
+        # dtype=object keeps labels, ints and 1D arrays as separate entries; necessary for the most
+        # general form of p_state containing different formats for different sites
         p_state = np.array(p_state, dtype=object)
         if p_state.ndim == len(lat.shape):  # == lat.dim + 1
             # tile to lattice shape
@@ -2828,8 +2841,14 @@ class MPS(BaseMPSExpectationValue):
             p_state_flat = p_state[tuple(lat.order.T)]  # "advanced" numpy indexing
         elif p_state.ndim == len(lat.shape) + 1:
             # extra dimension could be from purely 1D array entries
-            # make sure this is the case by converting to float
-            p_state = np.array(p_state, kwargs.get('dtype', lasy.Dtype.float64).to_numpy_dtype())
+            # make sure this is the case by converting to a numeric dtype (inferred if not given)
+            dtype = kwargs.get('dtype', None)
+            if dtype is None:
+                p_state = np.array(p_state.tolist())
+                if not np.issubdtype(p_state.dtype, np.number):
+                    raise ValueError(f'invalid `p_state`: {p_state}')
+            else:
+                p_state = np.array(p_state, dtype.to_numpy_dtype())
             # tile to lattice shape, ignore last dimension
             p_state = to_array(p_state, shape=lat.shape + (None,), allow_incommensurate=allow_incommensurate)
             inds = tuple(lat.order.T) + (slice(None),)
@@ -2867,7 +2886,16 @@ class MPS(BaseMPSExpectationValue):
     ) -> MPS:
         """Construct a matrix product state from a given product state.
 
-        Note: Only applicable to Abelian symmetries.
+        A product state is a state with only one-dimensional virtual legs, such that there is no
+        entanglement between the individual sites. The local states on each site necessarily must
+        also be one-dimensional.
+
+        Note: More precisely, every virtual bond is allowed to carry only a single symmetry sector
+        of quantum dimension one with multiplicity one. For groups, this is equivalent to a dense
+        bond dimension of one, i.e., for non-Abelian symmetries, it rules out a single spin-1/2
+        with ``SU(2)`` symmetry, but allows the ``'empty'`` and ``'full'`` states of a
+        :class:`~lasyten.sites.SpinHalfFermionSite` with ``conserve_S='SU(2)'``. Sectors like the
+        semion of a ``SU(2)_1`` anyon model are also allowed.
 
         Parameters
         ----------
@@ -2879,7 +2907,12 @@ class MPS(BaseMPSExpectationValue):
             :meth:`~lasyten.models.degrees_of_freedom.Site.state_labels`.
             An entry of `int` type represents the physical index of the state to be used.
             An entry which is a 1D array defines the complete wavefunction on that site; this
-            allows to make a (local) superposition.
+            allows to make a (local) superposition. All its nonzero entries must lie in the same
+            sector that has a (quantum) dimension equal to one. For symmetries that can be dropped,
+            indices and arrays refer to the public basis of ``site.leg``. For symmetries that can
+            not be dropped, there is no public basis and they refer to the internal basis instead.
+            The ``site.leg.total_multiplicity`` basis states enumerate the multiplicities of the
+            sectors in ``site.leg.sector_decomposition`` (in this order).
         bc : {'infinite', 'finite', 'segment'}
             MPS boundary conditions. See docstring of :class:`MPS`.
         dtype : :class:`~lasyten.Dtype`, optional
@@ -2890,7 +2923,8 @@ class MPS(BaseMPSExpectationValue):
             A single choice holds for all of the entries.
         chargeL : :class:`~lasyten.Sector`, optional
             Leg charge / symmetry sector at bond 0, which is purely conventional for Abelian
-            symmetries. Chosen to be the trivial charge by default.
+            symmetries. Must have quantum dimension one. Chosen to be the trivial charge by default,
+            which is the only valid choice for finite boundary conditions.
         unit_cell_width : int, optional
             See :attr:`~tenpy.models.lattice.Lattice.mps_unit_cell_width`.
         device : str, optional
@@ -2900,6 +2934,13 @@ class MPS(BaseMPSExpectationValue):
         -------
         product_mps : :class:`MPS`
             An MPS representing the specified product state.
+
+        Raises
+        ------
+        ValueError
+            If an on-site state or `chargeL` lies in a sector of quantum dimension larger than one,
+            if `chargeL` is non-trivial for finite boundary conditions, or if a local superposition
+            mixes sectors yielding a superposition of virtual sectors.
 
         Examples
         --------
@@ -2951,44 +2992,55 @@ class MPS(BaseMPSExpectationValue):
         """
         sites = list(sites)
         sym = sites[0].symmetry
-        assert sym.is_abelian, 'can only construct product states for Abelian symmetries'
         if chargeL is None:
             chargeL = sym.trivial_sector
         else:
             assert sym.is_valid_sector(chargeL), f'{chargeL} is not a valid charge sector of the symmetry {sym}'
+        if sym.qdim(chargeL) != 1:
+            raise ValueError(
+                f'chargeL={chargeL} has quantum dimension {sym.qdim(chargeL)}, but a product state '
+                'requires a sector of quantum dimension 1.'
+            )
         L = len(sites)
         p_state = list(p_state)
         if len(p_state) != L:
             raise ValueError('Length of p_state does not match number of sites.')
-        virtual_spaces = [lasy.ElementarySpace.from_defining_sectors(sym, chargeL)]
+        if not sym.can_be_dropped:
+            return cls._from_product_state_internal_basis(
+                sites,
+                p_state,
+                chargeL,
+                bc=bc,
+                dtype=dtype,
+                form=form,
+                unit_cell_width=unit_cell_width,
+                device=device,
+                understood_shift_symmetry=understood_shift_symmetry,
+            )
+        virtual_spaces = [lasy.ElementarySpace.from_defining_sectors(sym, [chargeL])]
         Bs = []
         for p_st, site in zip(p_state, sites):
             # the permutation from public to internal basis is applied in from_dense_block
-            if isinstance(p_st, str):
-                p_st = site.state_labels[p_st]  # translate labels into "int"
-            try:
-                iter(p_st)
-            except TypeError:
-                # just an int for p_st
-                charge_p = site.leg.idx_to_sector(p_st)
-                chargeR = sym.fusion_outcomes(virtual_spaces[-1].defining_sectors[0], charge_p)
-                virtual_spaces.append(lasy.ElementarySpace.from_defining_sectors(sym, chargeR))
-                B = np.zeros((site.dim, 1, 1))
-                B[p_st, 0, 0] = 1.0
-            else:  # iter works
-                if len(p_st) != site.dim:
-                    raise ValueError('p_state incompatible with local dim:' + repr(p_st))
-                # look at all charges where p_st is nonzero and fuse them with the left charge,
-                # we must have unique fusion product on right leg if product state
-                charge_p = [site.leg.idx_to_sector(i) for i, p in enumerate(p_st) if p != 0]
-                # need to make sure to have the correct number of charges for fusion_outcomes_broadcast
-                chargeL_ = [virtual_spaces[-1].defining_sectors[0]] * len(charge_p)
-                chargeR = sym.fusion_outcomes_broadcast(chargeL_, charge_p)
-                assert np.all([charge == chargeR[0] for charge in chargeR]), (
-                    f'specified on-site state incompatible with product state for {sym}'
+            vec = to_local_state(site, p_st)
+            # look at all charges where p_st is nonzero and fuse them with the left charge,
+            # we must have unique fusion product on right leg if product state
+            charge_p = [site.leg.idx_to_sector(i) for i in np.nonzero(vec)[0]]
+            if len(charge_p) == 0:
+                raise ValueError(f'p_state {p_st!r} vanishes.')
+            # if the left and right virtual sectors have qdim 1, then charge_p must be unique
+            if not np.all([charge == charge_p[0] for charge in charge_p[1:]]):
+                raise ValueError(
+                    f'p_state {p_st} incompatible with product state, product states require unique on-site sectors'
                 )
-                virtual_spaces.append(lasy.ElementarySpace.from_defining_sectors(sym, chargeR[0]))
-                B = np.array(p_st).reshape((site.dim, 1, 1))
+            charge_p = charge_p[0]
+            B = vec.reshape((site.dim, 1, 1))
+            if sym.qdim(charge_p) != 1:
+                raise ValueError(
+                    f'on-site sector {charge_p} has quantum dimension {sym.qdim(charge_p)}, '
+                    'but a product state requires a sector of quantum dimension 1.'
+                )
+            chargeR = sym.fusion_outcomes(virtual_spaces[-1].defining_sectors[0], charge_p)
+            virtual_spaces.append(lasy.ElementarySpace.from_defining_sectors(sym, chargeR))
             Bs.append(B)
         total_charge = None
         if bc == 'infinite':
@@ -3009,6 +3061,108 @@ class MPS(BaseMPSExpectationValue):
         )
 
     @classmethod
+    def _from_product_state_internal_basis(
+        cls,
+        sites: list[lasy.Site],
+        p_state: list[int | str | np.ndarray],
+        chargeL: lasy.Sector,
+        bc: Literal['finite', 'segment', 'infinite'] = 'finite',
+        dtype: lasy.Dtype = None,
+        form='B',
+        unit_cell_width: int = None,
+        device: str = None,
+        understood_shift_symmetry: bool = False,
+    ) -> MPS:
+        """Implementation of :meth:`from_product_state` for symmetries that can not be dropped.
+
+        Without a dense (public) basis, the entries of `p_state` refer to the internal basis of the
+        site legs: the basis states are ordered by ``leg.sector_decomposition`` and enumerate the
+        ``leg.multiplicities`` copies of each sector, i.e. there are ``leg.total_multiplicity`` basis
+        states. The tensors are constructed block by block, without converting from dense blocks.
+
+        Note: In contrast to :meth:`from_product_state`, chargeL is not optional.
+        """
+        sym = sites[0].symmetry
+        backend = lasy.backends.get_same_backend(*sites)
+        if device is None:
+            device = sites[0].default_device
+
+        virtual_spaces = [lasy.ElementarySpace.from_defining_sectors(sym, [chargeL])]
+        blocks = []
+        for p_st, site in zip(p_state, sites):
+            vec = to_local_state(site, p_st)
+            offsets = np.cumsum([0, *site.leg.multiplicities])
+            nonzero = np.nonzero(vec)[0]
+            if len(nonzero) == 0:
+                raise ValueError(f'p_state {p_st!r} vanishes.')
+            sector_idcs = sorted(set(np.searchsorted(offsets, nonzero, side='right') - 1))
+            if not np.all([idx == sector_idcs[0] for idx in sector_idcs[1:]]):
+                raise ValueError(
+                    f'p_state {p_st} incompatible with product state, product states require unique on-site sectors'
+                )
+            charge_p = site.leg.sector_decomposition[sector_idcs[0]]
+            if sym.qdim(charge_p) != 1:
+                raise ValueError(
+                    f'on-site sector {charge_p} has quantum dimension {sym.qdim(charge_p)}, '
+                    'but a product state requires a sector of quantum dimension 1.'
+                )
+            chargeR = sym.fusion_outcomes(virtual_spaces[-1].defining_sectors[0], charge_p)
+            virtual_spaces.append(lasy.ElementarySpace.from_defining_sectors(sym, chargeR))
+            blocks.append(np.asarray(vec[offsets[sector_idcs[0]] : offsets[sector_idcs[0] + 1]]).reshape(-1, 1))
+        if dtype is None:
+            dtype = lasy.Dtype.from_numpy_dtype(np.result_type(np.float64, *blocks))
+            if dtype.is_real and sym.has_complex_topological_data:
+                dtype = dtype.to_complex
+
+        charge_leg = None
+        if bc == 'infinite':
+            total_charge = sym.fusion_outcomes(virtual_spaces[-1].defining_sectors[0], sym.dual_sector(chargeL))[0]
+            if total_charge != sym.trivial_sector:
+                charge_leg = lasy.ElementarySpace.from_defining_sectors(sym, [total_charge])
+            virtual_spaces[-1] = virtual_spaces[0]
+
+        Bs = []
+        for i, block in enumerate(blocks):
+
+            def block_func(shape, coupled, block_=block):
+                assert tuple(shape) == block_.shape, f'unexpected block shape {shape} != {block_.shape}'
+                return block_
+
+            labels = ['vL', 'p', 'vR']
+            if charge_leg is not None and i == len(sites) - 1:
+                labels.append(MPS_TOTAL_CHARGE_LABEL)
+                domain = lasy.TensorProduct([charge_leg, virtual_spaces[i + 1]], sym)
+            else:
+                domain = lasy.TensorProduct([virtual_spaces[i + 1]], sym)
+            codomain = lasy.TensorProduct([virtual_spaces[i], sites[i].leg], sym)
+            B = lasy.SymmetricTensor.from_sector_block_func(
+                block_func,
+                codomain=codomain,
+                domain=domain,
+                backend=backend,
+                labels=labels,
+                dtype=dtype,
+                device=device,
+            )
+            B = B / lasy.norm(B)
+            if B.labels.has(MPS_TOTAL_CHARGE_LABEL):
+                B = lasy.HiddenLegTensor(B, [MPS_TOTAL_CHARGE_LABEL])
+            Bs.append(B)
+        SVs = [
+            lasy.DiagonalTensor.from_eye(leg, backend, ['vL', 'vR'], dtype.to_real, device) for leg in virtual_spaces
+        ]
+        return cls(
+            sites,
+            Bs,
+            SVs,
+            bc=bc,
+            form=form,
+            norm=1.0,
+            unit_cell_width=unit_cell_width,
+            understood_shift_symmetry=understood_shift_symmetry,
+        )
+
+    @classmethod
     def from_random_unitary_evolution(
         cls,
         sites: list[lasy.Site],
@@ -3018,12 +3172,14 @@ class MPS(BaseMPSExpectationValue):
         dtype: lasy.Dtype = None,
         form='B',
         chargeL: lasy.Sector = None,
+        unit_cell_width: int = None,
         device: str = None,
         understood_shift_symmetry: bool = False,
     ) -> MPS:
         """Construct a matrix product state by evolving a product state with random unitaries.
 
-        Note: Only applicable to Abelian symmetries.
+        The initial product state is constructed with :meth:`from_product_state`, see there for
+        the requirements on `p_state` (local states in sectors of quantum dimension one).
 
         Parameters
         ----------
@@ -3034,7 +3190,8 @@ class MPS(BaseMPSExpectationValue):
             dimension reaches this value. For infinite systems, we evolve until *all* bond
             dimensions have reached this value.
         p_state : list of {int | str | 1D array}
-            Defines the product state to start from; one entry for each `site` of the MPS.
+            Defines the product state to start from, see :meth:`from_product_state` for more
+            details on the symmetry sector requirements.
             An entry of `str` type is translated to an `int` with the help of
             :meth:`~lasyten.models.degrees_of_freedom.Site.state_labels`.
             An entry of `int` type represents the physical index of the state to be used.
@@ -3050,7 +3207,10 @@ class MPS(BaseMPSExpectationValue):
             A single choice holds for all of the entries.
         chargeL : :class:`~lasyten.Sector` or None
             Leg charge / symmetry sector at bond 0, which is purely conventional for Abelian
-            symmetries. Chosen to be the trivial charge by default.
+            symmetries. Must have quantum dimension one. Chosen to be the trivial charge by default,
+            which is the only valid choice for finite boundary conditions.
+        unit_cell_width : int, optional
+            See :attr:`~tenpy.models.lattice.Lattice.mps_unit_cell_width`.
         device : str, optional
             Device of the resulting MPS.
 
@@ -3065,8 +3225,16 @@ class MPS(BaseMPSExpectationValue):
         if bc == 'segment':
             msg = 'MPS.from_random_unitary_evolution not implemented for segment BC.'
             raise NotImplementedError(msg)
-        psi = MPS.from_product_state(
-            sites, p_state, bc, dtype, form, chargeL, device=device, understood_shift_symmetry=understood_shift_symmetry
+        psi = cls.from_product_state(
+            sites,
+            p_state,
+            bc,
+            dtype,
+            form,
+            chargeL,
+            unit_cell_width=unit_cell_width,
+            device=device,
+            understood_shift_symmetry=understood_shift_symmetry,
         )
         tebd_params = dict(N_steps=10, trunc_params={'chi_max': chi})
         eng = RandomUnitaryEvolution(psi, tebd_params)
@@ -3121,10 +3289,10 @@ class MPS(BaseMPSExpectationValue):
             The data type of the tensors. By default, the data type is chosen to be float for
             symmetries with real topological data, and complex otherwise.
         chargeL : :class:`~lasyten.Sector` or :class:`~lasyten.spaces.ElementarySpace` or None
-            Symmetry sector or space at bond 0. A given sector is converted to a space containing
-            this sector with multiplicity one for finite boundary conditions. For segment boundary
-            conditions, the multiplicity is specified by `chis` instead. `None` (default) is
-            equivalent to specifying the trivial sector.
+            Symmetry sector or space at bond 0. Must be trivial for finite boundary conditions.
+            A given sector is converted to a space containing this sector with multiplicity one.
+            For segment boundary conditions, the multiplicity is specified by `chis` instead.
+            `None` (default) is equivalent to specifying the trivial sector.
         chargeR : :class:`~lasyten.Sector` or :class:`~lasyten.spaces.ElementarySpace` or None
             Symmetry sector or space at the final bond. Is ignored for infinite boundary conditions.
             A given sector is converted to a space containing this sector with multiplicity one for
@@ -3390,7 +3558,7 @@ class MPS(BaseMPSExpectationValue):
         legL : :class:`~lasyten.Sector` or :class:`~lasyten.spaces.ElementarySpace` or ``None``
             Symmetry sector or space at bond 0. A given sector is converted to a space containing
             this sector with multiplicity one. `None` (default) is equivalent to specifying the
-            trivial sector.
+            trivial sector, which is the only valid choice for finite boundary conditions.
         norm : float
             Norm of the resulting MPS.
         unit_cell_width : int, optional
@@ -3753,70 +3921,95 @@ class MPS(BaseMPSExpectationValue):
         return res
 
     @classmethod
-    def from_singlets(
+    def from_dimers(
         cls,
-        site: lasy.Site,
-        L: int,
-        pairs: list[tuple[int]],
-        up: int | str = 'up',
-        down: int | str = 'down',
-        lonely: list[int] = [],
-        lonely_state: int | str = 'up',
+        sites: list[lasy.Site],
+        pairs: list[tuple[int, int]],
+        dimer_state: lasy.Tensor | list[lasy.Tensor],
+        lonely: Sequence[int] = (),
+        monomer_state: lasy.Tensor | list[lasy.Tensor] | None = None,
         bc: Literal['finite', 'segment', 'infinite'] = 'finite',
-        dtype: lasy.Dtype = lasy.Dtype.float64,
-        device: str | None = None,
         unit_cell_width: int = None,
         understood_shift_symmetry: bool = False,
     ) -> MPS:
-        """Create an MPS of entangled singlets.
+        """Create an MPS of dimers, i.e., two-site states on pairs of sites, and monomers on lonely sites.
+
+        Each site is either part of exactly one dimer or a lonely site. The dimer and monomer states
+        are given as tensors, see also :meth:`from_antisymmetrized_dimers` and :meth:`from_singlets`
+        for more convenient ways to specify them. For dimers on crossing pairs (e.g., pairs
+        ``(0, 2), (1, 3)``) a symmetry with symmetric braids is required.
 
         Parameters
         ----------
-        site : :class:`~lasyten.Site`
-            The `site` defining the local Hilbert space, taken uniformly for all sites.
-        L : int
-            The number of sites.
+        sites : list of :class:`~lasyten.Site`
+            The sites defining the local Hilbert spaces. They need not be identical, but need to
+            have the same symmetry.
         pairs : list of (int, int)
-            Pairs of sites to be entangled; the returned MPS will have a singlet
-            for each pair in `pairs`. For ``bc='infinite'`` MPS, some indices can be outside
-            the range [0, L) to indicate couplings across infinite MPS unit cells.
-        up, down : int | str
-            A singlet is defined as ``(|up down> - |down up>)/2**0.5``,
-            ``up`` and ``down`` give state indices or labels defined on the corresponding site.
+            Pairs of sites in a dimer state. For ``bc='infinite'`` MPS, some indices can be outside
+            the range [0, L) to indicate dimers across MPS unit cells; index ``i`` refers to
+            ``sites[i % L]``.
+        dimer_state : :class:`~lasyten.SymmetricTensor` | :class:`~lasyten.HiddenLegTensor` | list
+            The dimer state, either one for all pairs or a list with one per pair. It has the legs
+            ``p0, p1`` for the sites ``i, j`` of a pair ``(i, j)``. A dimer state with a non-trivial
+            total charge (e.g. the spin singlet of two electrons with a particle number two) has one
+            additional leg (with any label), which may be hidden. This leg needs to consist of a
+            single sector with multiplicity one. The tensors do not have to be normalized.
         lonely : list of int
-            Sites which are not included into a singlet pair.
-        lonely_state : int | str
-            The state for the lonely sites.
+            Sites which are not part of a dimer.
+        monomer_state : :class:`~lasyten.SymmetricTensor` | :class:`~lasyten.HiddenLegTensor` | list | None
+            The state of the lonely sites, one for all or a list with one per lonely site, with the
+            leg ``p`` and possibly a charge leg as for `dimer_state`. Required if there are any lonely
+            sites. The charge leg needs to fulfill the same conditions as for `dimer_state`.
         bc : {'infinite', 'finite', 'segment'}
             MPS boundary conditions. See docstring of :class:`MPS`.
         unit_cell_width : int
             See :attr:`~tenpy.models.lattice.Lattice.mps_unit_cell_width`.
+        understood_shift_symmetry : bool
+            See :class:`MPS`.
 
         Returns
         -------
-        singlet_mps : :class:`MPS`
-            An MPS representing singlets on the specified pairs of sites.
+        dimer_mps : :class:`MPS`
+            An MPS representing the dimers and monomers. In contrast to
+            :meth:`from_product_mps_covering`, it is gauged, see :attr:`is_gauged`.
 
         """
-        if not site.symmetry.trivial_shift:
-            # Singlet coverings may not be compatible with such symmetries.
+        sites = list(sites)
+        L = len(sites)
+        pairs = [tuple(pair) for pair in pairs]
+        lonely = list(lonely)
+        if any(len(pair) != 2 for pair in pairs):
+            raise ValueError(f'`pairs` needs to consist of pairs of sites, got {pairs}')
+        if 2 * len(pairs) + len(lonely) != L:
+            raise ValueError(f'{len(pairs)} pairs and {len(lonely)} lonely sites are incompatible with {L} sites.')
+        if not all(site.symmetry.trivial_shift for site in sites):
+            # Dimer coverings may not be compatible with such symmetries.
             # Consider e.g. the electric dipole moment where the "up" and "down" states have
             # different electric charge. Then, a two-site singlet has no well-defined dipole moment.
             raise ValueError(
-                'MPS.from_singlets does not support symmetries with non-trivial shift. '
-                'Singlet state are not necessarily symmetric w.r.t. such symmetries.'
+                'MPS.from_dimers does not support symmetries with non-trivial shift. '
+                'Dimer states are not necessarily symmetric w.r.t. such symmetries.'
             )
-        assert 2 * len(pairs) + len(lonely) == L, 'incompatible indices'
-        # set unit_cell_width as if on a Chain. Will not be used by from_product_mps_covering
-        psi_up_down = MPS.from_product_state([site] * 2, [up, down], unit_cell_width=2, dtype=dtype, device=device)
-        psi_down_up = MPS.from_product_state([site] * 2, [down, up], unit_cell_width=2, dtype=dtype, device=device)
-        psi_singlet = psi_up_down.add(psi_down_up, 0.5**0.5, -(0.5**0.5))
-        mps_covering = [psi_singlet] * len(pairs)
-        index_map = list(pairs)
+        dimer_states = _one_per_entry(dimer_state, len(pairs), 'dimer_state')
+        monomer_states = []
         if len(lonely) > 0:
-            psi_lonely = MPS.from_product_state([site], [lonely_state], unit_cell_width=1, dtype=dtype, device=device)
-            mps_covering.extend([psi_lonely] * len(lonely))
-            index_map.extend([(i,) for i in lonely])
+            if monomer_state is None:
+                raise ValueError('`monomer_state` is required for lonely sites.')
+            monomer_states = _one_per_entry(monomer_state, len(lonely), 'monomer_state')
+        # build each local MPS only once for identical states and sites
+        cache = {}
+        mps_covering = []
+        for (i, j), psi in zip(pairs, dimer_states):
+            key = (id(psi), id(sites[i % L]), id(sites[j % L]))
+            if key not in cache:
+                cache[key] = _dimer_mps(sites[i % L], sites[j % L], psi)
+            mps_covering.append(cache[key])
+        for k, psi in zip(lonely, monomer_states):
+            key = (id(psi), id(sites[k % L]))
+            if key not in cache:
+                cache[key] = _monomer_mps(sites[k % L], psi)
+            mps_covering.append(cache[key])
+        index_map = pairs + [(k,) for k in lonely]
         psi = cls.from_product_mps_covering(
             mps_covering,
             index_map,
@@ -3825,7 +4018,205 @@ class MPS(BaseMPSExpectationValue):
             understood_shift_symmetry=understood_shift_symmetry,
         )
         assert psi.L == L
+        psi.gauge_total_charge()
         return psi
+
+    @classmethod
+    def from_antisymmetrized_dimers(
+        cls,
+        sites: list[lasy.Site],
+        pairs: list[tuple[int, int]],
+        a: int | str | Iterable = 'up',
+        b: int | str | Iterable = 'down',
+        lonely: Sequence[int] = (),
+        c: int | str | Iterable | None = None,
+        bc: Literal['finite', 'segment', 'infinite'] = 'finite',
+        dtype: lasy.Dtype = None,
+        device: str | None = None,
+        unit_cell_width: int = None,
+        understood_shift_symmetry: bool = False,
+    ) -> MPS:
+        """Create an MPS of antisymmetrized dimers ``(|a b> - |b a>)/2**0.5`` and lonely sites in a state ``|c>``.
+
+        For each pair ``(i, j)`` of `pairs`, the sites ``i, j`` are in the normalized state
+        ``(|a>_i |b>_j - |b>_i |a>_j)/2**0.5``, while for each site `k` in `lonely`, the local
+        state is ``|c>_k``.
+
+        The state of each pair needs to lie in a single sector, which becomes its total charge. For
+        symmetries that can be dropped, this sector needs to have quantum dimension one. Otherwise
+        (e.g. for anyons), it needs to be the unique fusion outcome of the sectors of the two sites.
+        The total charge may be non-trivial, e.g. a particle number two for the spin singlet
+        ``a, b = 'up', 'down'`` of two electrons.
+
+        Parameters
+        ----------
+        sites : list of :class:`~lasyten.Site`
+            The sites defining the local Hilbert spaces. They need not be identical, but need to
+            have the same symmetry.
+        pairs : list of (int, int)
+            Pairs of sites in a dimer state. For ``bc='infinite'`` MPS, some indices can be outside
+            the range [0, L) to indicate dimers across MPS unit cells; index ``i`` refers to
+            ``sites[i % L]``.
+        a, b : int | str | 1D array-like
+            The two local states, each given as a label, the index of a basis state or a
+            wavefunction, on each site. For symmetries that can be dropped, indices and arrays refer
+            to the public basis of the site legs; otherwise (e.g. for anyons) to the internal basis,
+            see :meth:`from_product_state`. `a` and `b` do not need to lie in a single sector as long
+            as their antisymmetrization ``(|a b> - |b a>)/2**0.5`` does.
+        lonely : list of int
+            Sites which are not part of a dimer.
+        c : int | str | 1D array-like | None
+            The state of the lonely sites, given in the same way as `a` and `b`. Required if there
+            are any lonely sites. It needs to lie in a single sector, which needs to have quantum
+            dimension one for symmetries that can be dropped.
+        bc : {'infinite', 'finite', 'segment'}
+            MPS boundary conditions. See docstring of :class:`MPS`.
+        dtype : :class:`~lasyten.Dtype`, optional
+            The data type of the tensors. By default, the data type is chosen to be float if the
+            states `a, b, c` and the topological data of the symmetry are real, and complex otherwise.
+        device : str, optional
+            Device of the resulting MPS.
+        unit_cell_width : int
+            See :attr:`~tenpy.models.lattice.Lattice.mps_unit_cell_width`.
+        understood_shift_symmetry : bool
+            See :class:`MPS`.
+
+        Returns
+        -------
+        dimer_mps : :class:`MPS`
+            An MPS representing the dimers and lonely sites, gauged, see :meth:`from_dimers`.
+
+        Examples
+        --------
+        Two spin singlets on the sites ``0, 1`` and ``2, 4``, and a lonely up-spin on site ``3``:
+
+        .. doctest :: MPS.from_antisymmetrized_dimers
+
+            >>> from tenpy.networks.mps import MPS
+            >>> site = lasyten.sites.SpinSite(S=0.5, conserve='Sz')
+            >>> psi = MPS.from_antisymmetrized_dimers(
+            ...     [site] * 5, [(0, 1), (2, 4)], 'up', 'down', lonely=[3], c='up', unit_cell_width=5
+            ... )
+
+        """
+        sites = list(sites)
+        L = len(sites)
+        pairs = list(pairs)
+        lonely = list(lonely)
+        if len(lonely) > 0 and c is None:
+            raise ValueError('The state `c` is required for lonely sites.')
+        cache = {}
+        dimer_states = []
+        for i, j in pairs:
+            site_i, site_j = sites[i % L], sites[j % L]
+            key = (id(site_i), id(site_j))
+            if key not in cache:
+                va_i, vb_i = to_local_state(site_i, a), to_local_state(site_i, b)
+                va_j, vb_j = to_local_state(site_j, a), to_local_state(site_j, b)
+                coeffs = np.outer(va_i, vb_j) - np.outer(vb_i, va_j)
+                if np.allclose(coeffs, 0.0):
+                    raise ValueError(f'(|a b> - |b a>) vanishes for a={a!r}, b={b!r}.')
+                cache[key] = _state_tensor([site_i, site_j], coeffs, ['p0', 'p1'], dtype=dtype, device=device)
+            dimer_states.append(cache[key])
+        monomer_states = None
+        if len(lonely) > 0:
+            monomer_states = []
+            for k in lonely:
+                site = sites[k % L]
+                if id(site) not in cache:
+                    cache[id(site)] = _state_tensor([site], to_local_state(site, c), ['p'], dtype=dtype, device=device)
+                monomer_states.append(cache[id(site)])
+        return cls.from_dimers(
+            sites,
+            pairs,
+            dimer_states,
+            lonely=lonely,
+            monomer_state=monomer_states,
+            bc=bc,
+            unit_cell_width=unit_cell_width,
+            understood_shift_symmetry=understood_shift_symmetry,
+        )
+
+    @classmethod
+    def from_singlets(
+        cls,
+        sites: list[lasy.Site],
+        pairs: list[tuple[int, int]],
+        bc: Literal['finite', 'segment', 'infinite'] = 'finite',
+        dtype: lasy.Dtype = None,
+        device: str | None = None,
+        unit_cell_width: int = None,
+        understood_shift_symmetry: bool = False,
+    ) -> MPS:
+        """Create an MPS of singlets on pairs of sites.
+
+        Here, the singlet of two sites ``i, j`` is the state in the trivial sector of
+        ``sites[i].leg x sites[j].leg``, which needs to be *unique*, such that "singlet"
+        unambiguously specifies the state (up to an arbitrary phase). For example, for
+        spin-1/2 or spin-1 sites with ``SU(2)`` symmetry, this is the usual spin singlet.
+
+        Note: For Abelian symmetries, the trivial sector often appears several times (e.g.,
+        ``|up down>`` and ``|down up>`` for ``Sz`` conservation), and
+        :meth:`from_antisymmetrized_dimers` or :meth:`from_dimers` need to be used instead.
+        There are no lonely sites; see :meth:`from_dimers` for more details.
+
+        .. warning ::
+            *All* charges of the singlet are trivial. For electrons with conserved particle number,
+            the singlet is hence ``|empty empty>`` and not the spin singlet of two electrons. Use
+            :meth:`from_antisymmetrized_dimers` for the latter.
+
+        Parameters
+        ----------
+        sites : list of :class:`~lasyten.Site`
+            The sites defining the local Hilbert spaces, with ``len(sites) == 2 * len(pairs)``.
+            They need not be identical, but need to have the same symmetry.
+        pairs : list of (int, int)
+            Pairs of sites in a singlet. For ``bc='infinite'`` MPS, some indices can be outside
+            the range [0, L) to indicate singlets across MPS unit cells; index ``i`` refers to
+            ``sites[i % L]``.
+        bc : {'infinite', 'finite', 'segment'}
+            MPS boundary conditions. See docstring of :class:`MPS`.
+        dtype : :class:`~lasyten.Dtype`, optional
+            The data type of the tensors. By default, the data type is chosen to be float for
+            symmetries with real topological data, and complex otherwise.
+        device : str, optional
+            Device of the resulting MPS.
+        unit_cell_width : int
+            See :attr:`~tenpy.models.lattice.Lattice.mps_unit_cell_width`.
+        understood_shift_symmetry : bool
+            See :class:`MPS`.
+
+        Returns
+        -------
+        singlet_mps : :class:`MPS`
+            An MPS representing singlets on the specified pairs of sites, gauged, see also
+            :meth:`from_dimers`.
+
+        """
+        sites = list(sites)
+        L = len(sites)
+        pairs = list(pairs)
+        if 2 * len(pairs) != L:
+            raise ValueError(
+                f'{len(pairs)} pairs are incompatible with {L} sites; `MPS.from_singlets` does not allow lonely '
+                'sites, use `MPS.from_antisymmetrized_dimers` or `MPS.from_dimers` instead.'
+            )
+        cache = {}
+        dimer_states = []
+        for i, j in pairs:
+            site_i, site_j = sites[i % L], sites[j % L]
+            key = (id(site_i), id(site_j))
+            if key not in cache:
+                cache[key] = _singlet_state(site_i, site_j, dtype=dtype, device=device)
+            dimer_states.append(cache[key])
+        return cls.from_dimers(
+            sites,
+            pairs,
+            dimer_states,
+            bc=bc,
+            unit_cell_width=unit_cell_width,
+            understood_shift_symmetry=understood_shift_symmetry,
+        )
 
     @classmethod
     def from_product_mps_covering(
@@ -3838,15 +4229,14 @@ class MPS(BaseMPSExpectationValue):
     ) -> MPS:
         """Create an MPS as a product of (many) local mps covering all sites to be created.
 
-        This is a generalization of :meth:`from_singlets` to allow arbitrary local, entangled
+        This is a generalization of :meth:`from_dimers` to allow arbitrary local, entangled
         states over multiple sites. Those local states are represented by MPS in `mps_covering`,
         such that each site in the final MPS gets its state from exactly one local MPS.
 
-        For example to reproduce :meth:`from_singlets`,
-        you define L/2 local two-site mps in a singlet state, and use the `pairs` as `index_map`.
-        (If you have `lonely` states not entangled into a singlet, add a trivial one-site MPS
-        for them as well.) Indeed, if you look into the source code of :meth:`from_singlets`,
-        this is exactly what it does (at least since this method was implemented).
+        For example to reproduce :meth:`from_dimers` (and hence :meth:`from_singlets` or
+        :meth:`from_antisymmetrized_dimers`), you define local two-site mps in the dimer state, and
+        use the `pairs` as `index_map`. (If you have `lonely` sites not part of a dimer, add a
+        one-site MPS for them as well.) Indeed, this is exactly what :meth:`from_dimers` does.
 
         More generally, you can easily initialize any kind of valence bond solid state, if you
         just initialize the corresponding local states and generate a corresponding `index_map`
@@ -3908,9 +4298,9 @@ class MPS(BaseMPSExpectationValue):
             |      │       │       │       │       │       │       │
             |      0       1       2       3       4       5       6
 
-        As another example, let's generalize :meth:`from_singlets` to "spin-full" fermions
-        represented by the (spin-less!) :class:`lasyten.sites.SpinlessFermionSite` with an extra
-        index for the spin, here `u=0,1` on a 2D square lattice.
+        As another example, let's generalize :meth:`from_antisymmetrized_dimers` to "spin-full"
+        fermions represented by the (spin-less!) :class:`lasyten.sites.SpinlessFermionSite` with an
+        extra index for the spin, here `u=0,1` on a 2D square lattice.
 
         .. testsetup :: product_mps_covering
 
@@ -3974,7 +4364,11 @@ class MPS(BaseMPSExpectationValue):
                     B.labels.update({charge_label: f'{charge_label}_{k:d}'})
                 B_parts[i % L].append(B)
                 if j + 1 < len(ind_map):
-                    SR = local_psi.get_SR(j).as_SymmetricTensor()
+                    SR = local_psi.get_SR(j)
+                    if SR.dtype.is_real and symmetry.has_complex_topological_data:
+                        # a (non-diagonal) SymmetricTensor needs a complex dtype
+                        SR = SR.copy(dtype=SR.dtype.to_complex)
+                    SR = SR.as_SymmetricTensor()
                     SR_parts[i % L].append(SR)
                     next_i = ind_map[j + 1]
                     Triv = lasy.DiagonalTensor.from_eye(
@@ -4001,6 +4395,8 @@ class MPS(BaseMPSExpectationValue):
                 )
             else:
                 SR = lasy.DiagonalTensor.from_tensor(_combine_virtual_legs(SR_p))
+                if not SR.dtype.is_real:  # may have complex type from casting to SymmetricTensor
+                    SR = lasy.real(SR)
             SVs.append(SR)
         SVs[0] = SVs[-1]
         return cls(
@@ -4030,13 +4426,21 @@ class MPS(BaseMPSExpectationValue):
     ) -> MPS:
         """Generates an MPS from a product state list which is projected onto a given charge sector.
 
+        Since a product state list is projected, the same restrictions as for product states apply
+        to this projection. In particular, local on-site states need to lie in sectors of quantum
+        dimension one.
+
         Parameters
         ----------
         sites : list of :class:`~lasyten.models.degrees_of_freedom.Site`
             The sites defining the local Hilbert space. The sites should conserve *some* charge,
             otherwise projecting onto a charge sector is meaningless.
         p_state_list : list | np.ndarray
-            list defining the product state out of which to project
+            List defining the product state out of which to project.
+            ``p_state_list[i]`` is the local state on site ``i``, for symmetries that can be dropped,
+            it is given in the public basis of ``sites[i].leg`` with ``site.dim`` entries. Otherwise,
+            it is given in the internal basis with ``site.leg.total_multiplicity``, see also
+            :meth:`from_product_state`.
         charge_sector : :class:`~lasyten.Sector`
             The charge sector corresponding to the conserved charge of the ``sites``
         dtype : type
@@ -4051,7 +4455,16 @@ class MPS(BaseMPSExpectationValue):
         projected_MPS : :class:`~tenpy.networks.mps.MPS`
 
         """
-        charge_tree = cls.get_charge_tree_for_given_charge_sector(sites, charge_sector)
+        p_state_list = np.asarray(p_state_list)  # convert (possible list) to ndarray for indexing
+        weighted_sectors = _weighted_sectors(sites, p_state_list)
+        # only the sectors in which the product state has weight can appear
+        weighted_legs = [
+            lasy.ElementarySpace.from_defining_sectors(
+                site.symmetry, [site.leg.sector_decomposition[k] for k in ks], unique_sectors=True
+            )
+            for site, ks in zip(sites, weighted_sectors)
+        ]
+        charge_tree = cls._get_charge_tree_from_legs(weighted_legs, charge_sector)
         return cls._project_onto_sector_from_charge_tree(
             sites,
             p_state_list,
@@ -4087,8 +4500,8 @@ class MPS(BaseMPSExpectationValue):
             The sites defining the local Hilbert space. The sites should conserve *some* charge,
             otherwise projecting onto a charge sector is meaningless.
         p_state_list : list | np.ndarray
-            List defining the product state out of which to project. ``p_state_list[i]`` is the
-            local state on site ``i`` in the public basis of ``sites[i].leg``.
+            List defining the product state out of which to project, see
+            :meth:`project_onto_charge_sector`.
         charge_tree : list[:class:`~lasyten.SectorArray`]
             List containing the possible charge sectors at each bond.
         dtype : type
@@ -4105,9 +4518,12 @@ class MPS(BaseMPSExpectationValue):
         """
         p_state_list = np.asarray(p_state_list)  # convert (possible list) to ndarray for indexing
         sym = sites[0].symmetry
-        assert sym.is_abelian, 'can only construct product states for Abelian symmetries'
         assert all(s.symmetry == sym for s in sites[1:]), 'Symmetry for all sites must be identical'
         assert bc in ['finite', 'segment'], 'charge trees are only defined for finite or segment MPS'
+        # also checks qdims of relevant sectors and shape of p_state_list
+        weighted_sectors = _weighted_sectors(sites, p_state_list)
+        # discard higher qdim sectors to make sure every charge_tree input actually reduces to Abelian sectors
+        charge_tree = [[s for s in sectors if sym.qdim(s) == 1] for sectors in charge_tree]
         if dtype is None:
             np_dtype = np.result_type(p_state_list.dtype, np.float64)
         else:
@@ -4116,6 +4532,20 @@ class MPS(BaseMPSExpectationValue):
         virtual_spaces = [
             lasy.ElementarySpace.from_defining_sectors(sym, sectors, unique_sectors=True) for sectors in charge_tree
         ]
+        if not sym.can_be_dropped:
+            return cls._project_onto_sector_internal_basis(
+                sites,
+                p_state_list,
+                virtual_spaces,
+                weighted_sectors,
+                dtype=dtype,
+                bc=bc,
+                form=form,
+                norm=norm,
+                unit_cell_width=unit_cell_width,
+                device=device,
+                understood_shift_symmetry=understood_shift_symmetry,
+            )
         Bflat = []
         for i, (site, leg_L, leg_R) in enumerate(zip(sites, virtual_spaces[:-1], virtual_spaces[1:])):
             # each charge appears exactly once on the bonds -> map sectors to (public) basis indices
@@ -4123,7 +4553,7 @@ class MPS(BaseMPSExpectationValue):
             sectors_L = [leg_L.idx_to_sector(vL) for vL in range(leg_L.dim)]
             # use p, vL, vR order for from_Bflat_virtual_spaces
             B = np.zeros((site.dim, leg_L.dim, leg_R.dim), dtype=np_dtype)
-            for j in range(site.dim):
+            for j in np.nonzero(p_state_list[i])[0]:
                 sector_p = site.leg.idx_to_sector(j)
                 for vL, sector_L in enumerate(sectors_L):
                     vR = idx_R.get(tuple(sym.fusion_outcomes(sector_L, sector_p)[0]))
@@ -4147,6 +4577,71 @@ class MPS(BaseMPSExpectationValue):
             # from_Bflat_virtual_spaces only brings the MPS into canonical form for chi > 1
             projected_state.canonical_form()
         return projected_state
+
+    @classmethod
+    def _project_onto_sector_internal_basis(
+        cls,
+        sites: list[lasy.Site],
+        p_state_list: np.ndarray,
+        virtual_spaces: list[lasy.ElementarySpace],
+        weighted_sectors: list[list[int]],
+        dtype: lasy.Dtype = None,
+        bc: Literal['finite', 'segment'] = 'finite',
+        form='B',
+        norm: float = 1.0,
+        unit_cell_width: int = None,
+        device: str = None,
+        understood_shift_symmetry: bool = False,
+    ) -> MPS:
+        """Implementation of :meth:`_project_onto_sector_from_charge_tree` for symmetries that can not be dropped.
+
+        `p_state_list` is given in the internal basis of the sites, and the bonds carry the sectors of the charge tree
+        once each. `weighted_sectors` are the indices (into ``site.leg.sector_decomposition``) of the sectors in which
+        the local states have weight; they and the bond sectors have quantum dimension one. The tensors are given by a
+        single fusion tree ``(vL, p) -> vR`` for each pair of sectors on ``vL`` and ``p``.
+        """
+        sym = sites[0].symmetry
+        backend = lasy.backends.get_same_backend(*sites)
+        if device is None:
+            device = sites[0].default_device
+        if dtype is None:
+            dtype = lasy.Dtype.from_numpy_dtype(np.result_type(p_state_list.dtype, np.float64))
+            if dtype.is_real and sym.has_complex_topological_data:
+                dtype = dtype.to_complex
+        Bs = []
+        for i, (site, leg_L, leg_R) in enumerate(zip(sites, virtual_spaces[:-1], virtual_spaces[1:])):
+            offsets = np.cumsum([0, *site.leg.multiplicities])
+            trees = {}
+            for sector_R in leg_R.sector_decomposition:
+                Y = lasy.FusionTree(sym, [sector_R], sector_R, [False], [], [])
+                for sector_L in leg_L.sector_decomposition:
+                    for k in weighted_sectors[i]:
+                        sector_p = site.leg.sector_decomposition[k]
+                        if sym.fusion_outcomes(sector_L, sector_p)[0] != sector_R:
+                            continue
+                        coeffs = p_state_list[i, offsets[k] : offsets[k + 1]].reshape(1, -1, 1)
+                        X = lasy.FusionTree(sym, [sector_L, sector_p], sector_R, [False, False], [], [0])
+                        trees[(X, Y)] = coeffs
+            B = lasy.SymmetricTensor.from_tree_pairs(
+                trees, [leg_L, site.leg], [leg_R], backend, ['vL', 'p', 'vR'], dtype=dtype, device=device
+            )
+            Bs.append(B)
+        SVs = [
+            lasy.DiagonalTensor.from_eye(leg, backend, ['vL', 'vR'], dtype.to_real, device) for leg in virtual_spaces
+        ]
+        SVs = [S / lasy.norm(S) for S in SVs]
+        res = cls(
+            sites,
+            Bs,
+            SVs,
+            bc=bc,
+            form=form,
+            norm=norm,
+            unit_cell_width=unit_cell_width,
+            understood_shift_symmetry=understood_shift_symmetry,
+        )
+        res.canonical_form()  # the SVs set above are only placeholders
+        return res
 
     @property
     def L(self) -> int:
@@ -5206,19 +5701,30 @@ class MPS(BaseMPSExpectationValue):
                 break
             h_dim = np.prod([self._B[i].get_leg(l).dim for l in labels])  # dim of the merged charge leg
             canonical = self.form[i] is not None and self.form[i + 1] is not None
-            B = self.get_B(i, 'B') if h_dim > 1 and canonical else self._B[i]
+            B = self.get_B(i, 'B') if h_dim != 1 and canonical else self._B[i]
             B = _merge_charge_legs(B, labels, tmp_label)
             if h_dim == 1:
                 # exact relabeling of the bond: move through the singular values to keep them consistent
                 S = self._S[i + 1]
+                S_dtype = S.dtype
                 is_diagonal = isinstance(S, lasy.DiagonalTensor)
                 if is_diagonal:
+                    if S_dtype.is_real and self.symmetry.has_complex_topological_data:
+                        # a (non-diagonal) SymmetricTensor needs a complex dtype
+                        S = S.copy(dtype=S_dtype.to_complex)
                     S = S.as_SymmetricTensor()
                 B, S = lasy.move_hidden_leg(B, S, 'vR', 'vL', tmp_label, target_domain_pos=0)
                 S, B_next = lasy.move_hidden_leg(S, self._B[i + 1], 'vR', 'vL', tmp_label, target_domain_pos=0)
+                if is_diagonal:
+                    S = lasy.DiagonalTensor.from_tensor(S)
+                    if S.dtype != S_dtype:
+                        # moving the leg can introduce phases -> absorb into B to make S real
+                        phase = lasy.exp(1.0j * lasy.angle(S))
+                        B = lasy.scale_axis(B, phase, 'vR')
+                        S = lasy.real(S * lasy.complex_conj(phase))
                 self._B[i] = B
                 self._B[i + 1] = B_next
-                self._S[i + 1] = lasy.DiagonalTensor.from_tensor(S) if is_diagonal else S
+                self._S[i + 1] = S
                 continue
             # dim > 1: the bond V \otimes h is not minimal and S \otimes id_h are no Schmidt values -> SVD
             raise NotImplementedError(
@@ -5636,10 +6142,17 @@ class MPS(BaseMPSExpectationValue):
             is ``[{(0,)}, {(1,), (-1,)}, {(0,)}]``.
 
         """
-        L = len(sites)
-        assert L > 0, 'sites must contain a :class:`Site` with conserved charges'
-        sym = sites[0].symmetry
-        assert all(site.symmetry == sym for site in sites[1:]), 'Symmetry for all sites must be identical'
+        assert len(sites) > 0, 'sites must contain a :class:`Site` with conserved charges'
+        return MPS._get_charge_tree_from_legs([site.leg for site in sites], charge_sector)
+
+    @staticmethod
+    def _get_charge_tree_from_legs(
+        legs: list[lasy.ElementarySpace], charge_sector: lasy.Sector
+    ) -> list[lasy.SectorArray]:
+        """Same as :meth:`get_charge_tree_for_given_charge_sector`, but in terms of the physical `legs`."""
+        L = len(legs)
+        sym = legs[0].symmetry
+        assert all(leg.symmetry == sym for leg in legs[1:]), 'Symmetry for all sites must be identical'
 
         # use spaces to construct the overlapping charge sectors from left and right, similar to how
         # it is done in from_desired_bond_dimension, but we may set the all multiplicities to 1
@@ -5649,13 +6162,13 @@ class MPS(BaseMPSExpectationValue):
         for i in range((L + 1) // 2):
             # range is chosen such that the left and right parts always meet
             # in the center and we get a consistency condition in the charges
-            new_space_left = lasy.TensorProduct([virtual_spaces[i], sites[i].leg], sym).as_ElementarySpace()
+            new_space_left = lasy.TensorProduct([virtual_spaces[i], legs[i]], sym).as_ElementarySpace()
             # keep each sector once, i.e., set all multiplicities to 1
             new_space_left = lasy.ElementarySpace(sym, new_space_left.sector_decomposition)
             virtual_spaces[i + 1] = _truncate_virtual_space(
                 new_space_left, virtual_spaces[i + 1], chi=None, err=charge_err
             )
-            new_space_right = lasy.TensorProduct([virtual_spaces[-1 - i], sites[-1 - i].leg.dual], sym)
+            new_space_right = lasy.TensorProduct([virtual_spaces[-1 - i], legs[-1 - i].dual], sym)
             new_space_right = lasy.ElementarySpace(sym, new_space_right.as_ElementarySpace().sector_decomposition)
             virtual_spaces[-2 - i] = _truncate_virtual_space(
                 new_space_right, virtual_spaces[-2 - i], chi=None, err=charge_err
@@ -6694,15 +7207,10 @@ class MPS(BaseMPSExpectationValue):
         if U is not None:
             theta_other = lasy.tensors.partial_compose(theta_other, U, 'vL')
             last_B_other = lasy.planar_contraction(last_B_other, V, ['vR'], ['vL'])
-        Bs = [lasy.tensor_from_grid([[alpha * theta_self, beta * theta_other]], ['vL', 'vR'])]
+        Bs = [lasy.tensor_from_grid([alpha * theta_self, beta * theta_other], ['vR'])]
         for i in range(1, L - 1):
-            B_self = psi_self.get_B(i)
-            Bs.append(lasy.tensor_from_grid([[B_self, None], [None, other.get_B(i)]], ['vL', 'vR']))
-        Bs.append(lasy.tensor_from_grid([[last_B_self], [last_B_other]], ['vL', 'vR']))
-        # The outer legs are DirectSumSpaces with a single summand; replace them by that summand,
-        # which is an isomorphism. (The inner bonds are replaced in canonical_form_finite.)
-        Bs[0] = _project_onto_single_summand(Bs[0], 'vL')
-        Bs[-1] = _project_onto_single_summand(Bs[-1], 'vR')
+            Bs.append(lasy.tensor_from_grid([[psi_self.get_B(i), None], [None, other.get_B(i)]], ['vL', 'vR']))
+        Bs.append(lasy.tensor_from_grid([last_B_self, last_B_other], ['vL']))
         Ss = [
             lasy.DiagonalTensor.from_eye(
                 leg=B.get_leg('vL'),
@@ -9128,7 +9636,8 @@ class InitialStateBuilder:
         if p_state is None:
             p_state = self.options.get('product_state', None)  # only optional
         if p_state is None:
-            p_state = np.ones((lat.N_sites, sites[0].leg.block_number))  # equal superposition product state
+            # equal superposition product state
+            p_state = np.ones((lat.N_sites, sites[0].num_states))
         self.check_filling(p_state)
         # sites must all be the same, however an error would be raised anyways in :meth:`project_onto_charge_sector`
         psi = MPS.project_onto_charge_sector(sites, p_state, charge_sector=charge_sector, dtype=dtype, bc=lat.bc_MPS)
@@ -9448,30 +9957,9 @@ def _different_total_charges(bra: MPS, ket: MPS) -> bool:
         return False
     for psi in [bra, ket]:
         leg = psi.total_charge_leg
-        if leg is not None and leg.dim > 1:
+        if leg is not None and leg.dim != 1:
             return False
     return bra.get_total_charge() != ket.get_total_charge()
-
-
-def _flatten_domain_pipe(B: lasy.SymmetricTensor, domain_pos: int) -> lasy.SymmetricTensor:
-    """Replace a one-dimensional pipe in the domain of `B` by the equivalent :class:`~lasyten.ElementarySpace`.
-
-    Only the leg changes, the data is unchanged (like in :func:`~lasyten.move_hidden_leg`).
-    A :class:`~lasyten.HiddenLegTensor` `B` gives a :class:`~lasyten.HiddenLegTensor` with the same hidden legs.
-    """
-    pipe = B.domain.factors[domain_pos]
-    assert lasy.is_leg_pipe(pipe) and pipe.dim == 1
-    leg = pipe.as_ElementarySpace(pipe.is_dual)
-    leg = lasy.ElementarySpace(B.symmetry, leg.defining_sectors, leg.multiplicities, leg.is_dual)
-    factors = list(B.domain.factors)
-    factors[domain_pos] = leg
-    domain = lasy.TensorProduct(factors, B.symmetry, B.domain.sector_decomposition, B.domain.multiplicities)
-    if not isinstance(B, lasy.HiddenLegTensor):
-        return lasy.SymmetricTensor(B.data, B.codomain, domain, B.backend, B.labels)
-    hidden_idcs = B.hidden_leg_idcs()
-    labels = [l[1:] if i in hidden_idcs else l for i, l in enumerate(B.labels.as_list())]  # strip '!'
-    T = lasy.SymmetricTensor(B.data, B.codomain, domain, B.backend, labels)
-    return lasy.HiddenLegTensor(T, [labels[i] for i in hidden_idcs])
 
 
 def _hidden_legs_to_codomain(T: lasy.Tensor) -> lasy.Tensor:
@@ -9487,6 +9975,205 @@ def _hidden_legs_to_codomain(T: lasy.Tensor) -> lasy.Tensor:
     labels = T.labels.as_list()
     k = labels.index('vR')
     return lasy.planar_permute_legs(T, codomain=labels[k + 1 :] + labels[:k], domain=['vR'])
+
+
+def _state_tensor(
+    sites: list[lasy.Site], coeffs: np.ndarray, labels: list[str], dtype: lasy.Dtype = None, device: str = None
+) -> lasy.SymmetricTensor:
+    """A state on one or two `sites` with coefficients `coeffs` (one axis per site) as a tensor.
+
+    The coefficients refer to the public basis of the site legs for symmetries that can be dropped, and to the internal
+    basis otherwise (see :func:`~tenpy.tools.misc.to_local_state`). In the former case, the state needs to lie in a
+    single sector of quantum dimension one. In the latter case, the coefficients do not specify how the sectors of the
+    sites are fused. Hence, this fusion needs to be unique and give the same sector, which may have any quantum
+    dimension, for all coefficients. The tensor has the legs `labels` (one per site, in the codomain) and, if the sector
+    is not trivial, an additional domain leg ``'charge'`` carrying it. Used by :meth:`MPS.from_antisymmetrized_dimers`.
+    """
+    sym = sites[0].symmetry
+    legs = [site.leg for site in sites]
+    backend = lasy.backends.get_same_backend(*sites)
+    if device is None:
+        device = sites[0].default_device
+    if dtype is None:
+        dtype = lasy.Dtype.from_numpy_dtype(np.result_type(coeffs.dtype, np.float64))
+        if dtype.is_real and sym.has_complex_topological_data:
+            dtype = dtype.to_complex
+    nonzero = np.argwhere(coeffs != 0)
+    if len(nonzero) == 0:
+        raise ValueError('The state vanishes.')
+    # sectors (as indices into the sector_decomposition of each leg) of the nonzero coefficients
+    blocks = {tuple(_sector_index(leg, int(idx)) for leg, idx in zip(legs, row)) for row in nonzero}
+    blocks = sorted(blocks)
+    sectors = [[leg.sector_decomposition[k] for leg, k in zip(legs, block)] for block in blocks]
+    outcomes = [list(sym.fusion_outcomes(*secs)) if len(secs) == 2 else secs for secs in sectors]
+
+    def domain_and_labels(sector):
+        if sector == sym.trivial_sector:
+            return [], labels
+        return [lasy.ElementarySpace.from_defining_sectors(sym, [sector])], [*labels, 'charge']
+
+    if sym.can_be_dropped:
+        # a single state of a higher-dimensional multiplet is not symmetric
+        candidates = [c for c in outcomes[0] if sym.qdim(c) == 1 and all(c in o for o in outcomes)]
+        candidates.sort(key=lambda c: c != sym.trivial_sector)  # try the trivial sector first
+        for sector in candidates:
+            domain, all_labels = domain_and_labels(sector)
+            arr = coeffs if len(domain) == 0 else coeffs[..., np.newaxis]
+            block = backend.block_backend.block_from_ndarray(arr, dtype=dtype, device=device)
+            try:
+                return lasy.SymmetricTensor.from_dense_block(
+                    block,
+                    legs,
+                    domain,
+                    backend,
+                    labels=all_labels,
+                    dtype=dtype,
+                    device=device,
+                    understood_braiding=True,
+                )
+            except ValueError as e:
+                if 'not symmetric' not in str(e):
+                    raise
+        raise ValueError(
+            'The state does not lie in a single sector of quantum dimension 1, which is required for '
+            f'droppable symmetries. Sectors with weight: {sectors}, with quantum dimensions '
+            f'{[[sym.qdim(c) for c in secs] for secs in sectors]}.'
+        )
+    sector = outcomes[0][0]
+    if any(
+        len(o) != 1 or o[0] != sector or (len(secs) == 2 and sym.n_symbol(*secs, sector) != 1)
+        for secs, o in zip(sectors, outcomes)
+    ):
+        raise ValueError(
+            'The sectors of the sites do not fuse to a unique total sector, which is required here. '
+            f'Sectors with weight: {sectors}, with fusion outcomes {outcomes}. '
+            'Use `MPS.from_dimers` instead to specify the total sector.'
+        )
+    domain, all_labels = domain_and_labels(sector)
+    if len(domain) == 0:
+        Y = lasy.FusionTree(sym, [], sector, [], [], [])
+    else:
+        Y = lasy.FusionTree(sym, [sector], sector, [False], [], [])
+    offsets = [np.cumsum([0, *leg.multiplicities]) for leg in legs]
+    trees = {}
+    for block, secs in zip(blocks, sectors):
+        if len(secs) == 2:
+            X = lasy.FusionTree(sym, secs, sector, [False, False], [], [0])
+        else:
+            X = lasy.FusionTree(sym, secs, sector, [False], [], [])
+        slices = tuple(slice(off[k], off[k + 1]) for off, k in zip(offsets, block))
+        trees[(X, Y)] = np.asarray(coeffs[slices]).reshape(*coeffs[slices].shape, *([1] * len(domain)))
+    return lasy.SymmetricTensor.from_tree_pairs(trees, legs, domain, backend, all_labels, dtype=dtype, device=device)
+
+
+def _one_per_entry(value, num: int, name: str) -> list[lasy.Tensor]:
+    """`value` repeated `num` times if it is a single tensor, otherwise its `num` entries as a list."""
+    if isinstance(value, lasy.Tensor):
+        return [value] * num
+    value = list(value)
+    if len(value) != num:
+        raise ValueError(f'`{name}` needs one entry for each of the {num} sites or pairs, got {len(value)}.')
+    return value
+
+
+def _prepare_local_state(psi: lasy.Tensor, labels: list[str], legs: list[lasy.ElementarySpace], name: str):
+    """Arrange a dimer or monomer state as ``[*labels] <- [vR]`` and normalize it, see :meth:`MPS.from_dimers`.
+
+    A :class:`~lasyten.HiddenLegTensor` is first converted to a :class:`~lasyten.SymmetricTensor`. Besides the
+    physical legs `labels`, `psi` may have one additional leg carrying its total charge, which becomes ``vR``. It needs
+    to consist of a single sector with multiplicity one. Without such a leg, a trivial leg ``vR`` is added.
+    """
+    if isinstance(psi, lasy.HiddenLegTensor):
+        psi = psi.unhide_legs()
+    psi = psi.copy(deep=False)
+    all_labels = psi.labels.as_list()
+    if any(label not in all_labels for label in labels):
+        raise ValueError(f'`{name}` needs the legs {labels}, but has the legs {all_labels}.')
+    extra = [label for label in all_labels if label not in labels]
+    if len(extra) > 1:
+        raise ValueError(f'`{name}` may have at most one leg besides {labels}, its total charge, but has {extra}.')
+    if len(extra) == 1:
+        psi.labels.update({extra[0]: 'vR'})
+        psi = lasy.planar_permute_legs(psi, codomain=labels, domain=['vR'])
+        # several sectors or copies of a sector would describe a mixture of states
+        if sum(psi.domain.multiplicities) != 1:
+            raise ValueError(
+                f'The total charge leg of `{name}` needs to consist of a single sector with multiplicity one, but has '
+                f'the sectors {[str(s) for s in psi.domain.sector_decomposition]} with multiplicities '
+                f'{[int(m) for m in psi.domain.multiplicities]}.'
+            )
+    else:
+        psi = lasy.planar_permute_legs(psi, codomain=labels, domain=[])
+        psi = lasy.add_trivial_leg(psi, domain_pos=0, label='vR', is_dual=False)
+    for label, factor, leg in zip(labels, psi.codomain.factors, legs):
+        if factor != leg:
+            raise ValueError(f'The leg {label!r} of `{name}` does not match the leg of the site.')
+    return psi / lasy.norm(psi)
+
+
+def _dimer_mps(site_i: lasy.Site, site_j: lasy.Site, psi: lasy.Tensor) -> MPS:
+    """Two-site finite MPS of a dimer state `psi` with legs ``p0, p1``, see :meth:`MPS.from_dimers`.
+
+    A total charge of `psi` is passed on as the right virtual leg, which :class:`MPS` converts to a hidden charge leg.
+    """
+    psi = _prepare_local_state(psi, ['p0', 'p1'], [site_i.leg, site_j.leg], 'dimer_state')
+    psi = lasy.add_trivial_leg(psi, codomain_pos=0, label='vL')
+    psi = lasy.planar_permute_legs(psi, codomain=['vL', 'p0'], domain=['vR', 'p1'])
+    A, S, B, _, _ = lasy.truncated_svd(psi, new_labels=['vR', 'vL'])
+    S = S / lasy.norm(S)
+    A.labels.update({'p0': 'p'})
+    B = lasy.planar_permute_legs(B, domain=['vR'])
+    B.labels.update({'p1': 'p'})
+    S_triv = lasy.DiagonalTensor.from_eye(
+        lasy.ElementarySpace.from_trivial_sector(symmetry=site_i.symmetry),
+        psi.backend,
+        ['vL', 'vR'],
+        psi.dtype.to_real,
+        psi.device,
+    )
+    res = MPS([site_i, site_j], [A, B], [S_triv, S, S_triv], bc='finite', form=['A', 'B'], unit_cell_width=2)
+    res.convert_form('B')
+    return res
+
+
+def _monomer_mps(site: lasy.Site, psi: lasy.Tensor) -> MPS:
+    """One-site finite MPS of a monomer state `psi` with leg ``p``, see :meth:`MPS.from_dimers`."""
+    psi = _prepare_local_state(psi, ['p'], [site.leg], 'monomer_state')
+    B = lasy.add_trivial_leg(psi, codomain_pos=0, label='vL')
+    S_triv = lasy.DiagonalTensor.from_eye(
+        lasy.ElementarySpace.from_trivial_sector(symmetry=site.symmetry),
+        psi.backend,
+        ['vL', 'vR'],
+        psi.dtype.to_real,
+        psi.device,
+    )
+    return MPS([site], [B], [S_triv, S_triv], bc='finite', form='B', unit_cell_width=1)
+
+
+def _singlet_state(
+    site_i: lasy.Site, site_j: lasy.Site, dtype: lasy.Dtype = None, device: str = None
+) -> lasy.SymmetricTensor:
+    """The normalized two-site singlet, i.e., the unique state in the trivial sector, see :meth:`MPS.from_singlets`."""
+    sym = site_i.symmetry
+    legs = [site_i.leg, site_j.leg]
+    multiplicity = sum(
+        m_a * m_b * sym.n_symbol(a, b, sym.trivial_sector)
+        for a, m_a in zip(legs[0].sector_decomposition, legs[0].multiplicities)
+        for b, m_b in zip(legs[1].sector_decomposition, legs[1].multiplicities)
+    )
+    if multiplicity != 1:
+        raise ValueError(
+            f'The trivial sector appears {multiplicity} times in the fusion of the legs of the two sites, but a '
+            'singlet requires it exactly once. Use `MPS.from_antisymmetrized_dimers` or `MPS.from_dimers` instead.'
+        )
+    if dtype is None:
+        dtype = lasy.Dtype.complex128 if sym.has_complex_topological_data else lasy.Dtype.float64
+    if device is None:
+        device = site_i.default_device
+    backend = lasy.backends.get_same_backend(site_i, site_j)
+    # the only block is the 1x1 block of the trivial sector
+    psi = lasy.SymmetricTensor.from_block_func(np.ones, legs, None, backend, ['p0', 'p1'], dtype=dtype, device=device)
+    return psi / lasy.norm(psi)
 
 
 def _merge_charge_legs(B: lasy.HiddenLegTensor, labels: list[str], new_label: str) -> lasy.HiddenLegTensor:
@@ -9507,7 +10194,7 @@ def _merge_charge_legs(B: lasy.HiddenLegTensor, labels: list[str], new_label: st
         B.labels.update({labels[0]: new_label[1:]})
     B = lasy.move_leg(B, new_label[1:], domain_pos=0, bend_right=False)
     if len(labels) > 1 and B.get_leg(new_label[1:]).dim == 1:
-        B = _flatten_domain_pipe(B, 0)  # such that equal charges give equal legs
+        B = lasy.flatten_pipe_leg(B, new_label[1:])  # such that equal charges give equal legs
     return lasy.HiddenLegTensor(B, [new_label[1:], *other_hidden])
 
 
@@ -9548,24 +10235,25 @@ def _normalize_sector(charge_sector, symmetry: lasy.Symmetry) -> lasy.Sector:
     return symmetry.trivial_sector
 
 
-def _project_onto_single_summand(B: lasy.SymmetricTensor, leg: str) -> lasy.SymmetricTensor:
-    """Replace a :class:`~lasyten.DirectSumSpace` `leg` with a single summand by that summand.
-
-    The projection onto the only summand is an isomorphism, i.e. no information is lost.
-    Other legs are returned unchanged.
-    """
-    space = B.get_leg(leg)
-    if not isinstance(space, lasy.DirectSumSpace):
-        return B
-    assert len(space.spaces) == 1, 'expected a single summand'
-    return lasy.apply_mask(B, space.projection_onto_summand(0, backend=B.backend, device=B.device), leg)
-
-
 def _real_if_close_nested(value, factor: float = 1.0):
     """.real_if_close() * factor for each entry in nested lists of :class:`~lasyten.BlockBackend.Scalar`."""
     if isinstance(value, list):
         return [_real_if_close_nested(val, factor) for val in value]
     return value.real_if_close() * factor
+
+
+def _sector_index(leg: lasy.ElementarySpace, idx: int) -> int:
+    """Index into ``leg.sector_decomposition`` of the sector that a state index belongs to.
+
+    For symmetries that can be dropped, `idx` is an index of the public basis. For symmetries that can not be dropped,
+    `idx` is an index of the internal basis, which only enumerates the copies of each sector, not basis states.
+    """
+    if leg.symmetry.can_be_dropped:
+        return leg.parse_index(idx)[0]
+    offsets = np.cumsum([0, *leg.multiplicities])
+    if not 0 <= idx < offsets[-1]:
+        raise ValueError(f'Index {idx} out of range for {offsets[-1]} internal basis states')
+    return int(np.searchsorted(offsets, idx, side='right') - 1)
 
 
 def _split_off_vL(T: lasy.Tensor) -> lasy.Tensor:
@@ -9576,6 +10264,36 @@ def _split_off_vL(T: lasy.Tensor) -> lasy.Tensor:
     labels = T.labels.as_list()
     k = labels.index('vL')
     return lasy.planar_permute_legs(T, codomain=['vL'], domain=(labels[k + 1 :] + labels[:k])[::-1])
+
+
+def _weighted_sectors(sites: list[lasy.Site], p_state_list: np.ndarray) -> list[list[int]]:
+    """The sectors in which the local states of a product state have weight, for :meth:`MPS.project_onto_charge_sector`.
+
+    Returns, for each site, the sorted indices (into ``site.leg.sector_decomposition``) of the sectors in which
+    ``p_state_list[i]`` is nonzero. Checks the shape of `p_state_list` (see ``Site.num_states``) and that these
+    sectors have quantum dimension one; sectors without weight may have any quantum dimension.
+    """
+    num_states = [site.num_states for site in sites]
+    if len(set(num_states)) != 1 or p_state_list.shape != (len(sites), num_states[0]):
+        raise ValueError(
+            f'p_state_list of shape {p_state_list.shape} incompatible with {len(sites)} sites with '
+            f'{num_states} basis states.'
+        )
+    weighted = []
+    for i, site in enumerate(sites):
+        ks = sorted({_sector_index(site.leg, j) for j in np.nonzero(p_state_list[i])[0]})
+        if len(ks) == 0:
+            raise ValueError(f'The local state on site {i:d} vanishes.')
+        for k in ks:
+            sector = site.leg.sector_decomposition[k]
+            if site.symmetry.qdim(sector) != 1:
+                raise ValueError(
+                    f'The local state on site {i:d} has weight in the sector {sector} with quantum dimension '
+                    f'{site.symmetry.qdim(sector)}, but projecting onto a charge sector requires all sectors '
+                    'with weight to have quantum dimension 1.'
+                )
+        weighted.append(ks)
+    return weighted
 
 
 def _truncate_virtual_space(

@@ -5,8 +5,9 @@ import logging
 import operator
 import os.path
 import warnings
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
+import lasyten as lasy
 import numpy as np
 
 from .params import Config
@@ -17,6 +18,7 @@ __all__ = [
     'to_iterable',
     'to_iterable_of_len',
     'to_array',
+    'to_local_state',
     'argsort',
     'lexsort',
     'inverse_permutation',
@@ -126,6 +128,33 @@ def to_array(a, shape=(None,), dtype=None, allow_incommensurate=False):
     if need_crop:
         a = a[tuple(crop)]
     return a
+
+
+def to_local_state(site: lasy.Site, state: int | str | Iterable) -> np.ndarray:
+    """A local state on `site`, given as a label, an index or a wavefunction, as a 1D array.
+
+    `state` may be a label of ``site.state_labels``, the index of a basis state, or a 1D array-like wavefunction.
+    For symmetries that can be dropped, indices and arrays refer to the public basis of ``site.leg``; otherwise, they
+    refer to the internal basis, which enumerates the copies of the sectors, see
+    :meth:`~tenpy.networks.mps.MPS.from_product_state`.
+    """
+    num_states = site.num_states
+    basis = 'public' if site.symmetry.can_be_dropped else 'internal'
+    if isinstance(state, str):
+        state = site.state_labels[state]  # translate labels into "int"
+    try:
+        iter(state)
+    except TypeError:
+        # just an int for state
+        if not 0 <= state < num_states:
+            raise ValueError(f'Index {state} out of range for {num_states} {basis} basis states') from None
+        vec = np.zeros(num_states)
+        vec[state] = 1.0
+        return vec
+    vec = np.asarray(state)
+    if vec.shape != (num_states,):
+        raise ValueError(f'Local state incompatible with the number of {basis} basis states {num_states}: {state!r}')
+    return vec
 
 
 def argsort(a, sort=None, **kwargs):

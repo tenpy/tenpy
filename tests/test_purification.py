@@ -192,8 +192,8 @@ def gen_disentangler_psi_singlets(site_P, L, max_range=10, product_P=True):
     if product_P:
         psiP = MPS.from_product_state([site_P] * L, [0, 1] * (L // 2), unit_cell_width=L)
     else:
-        psiP = MPS.from_singlets(site_P, L, pairs_PQ[0], unit_cell_width=L)
-    psiQ = MPS.from_singlets(site_P, L, pairs_PQ[1], unit_cell_width=L)
+        psiP = MPS.from_antisymmetrized_dimers([site_P] * L, pairs_PQ[0], unit_cell_width=L)
+    psiQ = MPS.from_antisymmetrized_dimers([site_P] * L, pairs_PQ[1], unit_cell_width=L)
     # generate BS for PurificationMPS
     return gen_disentangler_psi_prod(psiP, psiQ), pairs_PQ
 

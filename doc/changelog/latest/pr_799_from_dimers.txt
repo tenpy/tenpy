@@ -1,0 +1,8 @@
+- New classmethods :meth:`~tenpy.networks.mps.MPS.from_dimers` and
+  :meth:`~tenpy.networks.mps.MPS.from_antisymmetrized_dimers` to initialize an MPS from two-site states on pairs of sites
+  and states on the remaining "lonely" sites. The sites can be different, and non-Abelian symmetries and anyons are supported.
+- Changed the signature and meaning of :meth:`~tenpy.networks.mps.MPS.from_singlets`. It now takes a list of sites and
+  creates the unique state in the trivial sector for each pair, without lonely sites. To get the states
+  ``(|up down> - |down up>)/2**0.5`` as before, replace ``MPS.from_singlets(site, L, pairs, up, down, lonely, lonely_state)``
+  by ``MPS.from_antisymmetrized_dimers([site] * L, pairs, up, down, lonely, lonely_state)``. Note that the state of lonely
+  sites no longer defaults to ``'up'``.

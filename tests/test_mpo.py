@@ -1292,7 +1292,9 @@ def test_MPO_expectation_value(tol=1.0e-15):
     pytest.skip('MPO test skipped for now, as it is not yet adapted to lasyten coupling framework')
     L_mpo = 4
     s = spin_half
-    psi1 = mps.MPS.from_singlets(s, 6, [(1, 3), (2, 5)], lonely=[0, 4], bc='infinite', unit_cell_width=6)
+    psi1 = mps.MPS.from_antisymmetrized_dimers(
+        [s] * 6, [(1, 3), (2, 5)], lonely=[0, 4], c='up', bc='infinite', unit_cell_width=6
+    )
     psi1.test_sanity()
     ot = OnsiteTerms(L_mpo)  # H.L != psi.L, consider L = lcm(4, 6) = 12
     ot.add_onsite_term(0.1, 0, 'Sz')  # -> 0.5 * 2 (sites 0, 4, not 8)
@@ -1435,7 +1437,7 @@ def test_MPOTransferMatrix(eps=1.0e-13):
             [None, None, None, gamma*s.Id, Jz*s.Sz],
             [None, None, None, None, s.Id]]  # fmt: skip
     H = mpo.MPO.from_grids([s] * 3, [grid] * 3, 'infinite', 0, 4, max_range=np.inf, mps_unit_cell_width=3)
-    psi = mps.MPS.from_singlets(s, 3, [(0, 1)], lonely=[2], bc='infinite', unit_cell_width=3)
+    psi = mps.MPS.from_antisymmetrized_dimers([s] * 3, [(0, 1)], lonely=[2], c='up', bc='infinite', unit_cell_width=3)
     psi.roll_mps_unit_cell(-1)  # -> nontrivial chi at the cut between unit cells
     exact_E = (
         (-0.25 - 0.25) * Jxy  # singlet <0.5*Sp_i Sm_{i+1}> = 0.25 = <0.5*Sm_i Sp_{i+1}>

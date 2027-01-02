@@ -788,14 +788,15 @@ class Hdf5Saver:
     if parse_version(np.__version__) < parse_version('1.20.0'):
         dispatch_save[np.dtype] = (save_dtype, REPR_DTYPE)
     else:
-        # numpy version 1.20 introduced separate subclasses of dtype for the standard types
-        for t in np.dtype.__subclasses__():
-            if t.__name__.startswith('_'):
-                # HACK: numpy version 2.0 introduced subclasses of subclasses
-                for t2 in t.__subclasses__():
-                    dispatch_save[t2] = (save_dtype, REPR_DTYPE)
-            else:
-                dispatch_save[t] = (save_dtype, REPR_DTYPE)
+        # numpy version 1.20 introduced separate subclasses of dtype for the standard types.
+        # Register them recursively: how deep the concrete classes like ``Int64DType`` are nested
+        # below abstract ones depends on the numpy version.
+        _dtype_stack = [np.dtype]
+        while _dtype_stack:
+            _t_dtype = _dtype_stack.pop()
+            dispatch_save[_t_dtype] = (save_dtype, REPR_DTYPE)
+            _dtype_stack.extend(_t_dtype.__subclasses__())
+        del _dtype_stack, _t_dtype
 
     def save_ignored(self, obj, path, type_repr):
         """Don't save the Hdf5Ignored object; just return None."""
@@ -828,6 +829,8 @@ class Hdf5Saver:
     dispatch_save[types.FunctionType] = (save_global, REPR_FUNCTION)
     dispatch_save[types.BuiltinFunctionType] = (save_global, REPR_FUNCTION)
     dispatch_save[type] = (save_global, REPR_CLASS)
+    # np.dtype and its subclasses have their own metaclass
+    dispatch_save[type(np.dtype)] = (save_global, REPR_CLASS)
 
     # clean up temporary variables
     del _t
