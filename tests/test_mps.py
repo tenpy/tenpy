@@ -368,6 +368,30 @@ def test_singlet_mps_anyons():
     npt.assert_almost_equal(abs(complex(psi.overlap(ref))), 1.0)
 
 
+@pytest.mark.parametrize(
+    'S, p_state, expect',
+    [
+        # `expect`: wavefunctions for the two sites of the unit cell; basis order is 'down', 'up'
+        ([0.5, 0.5], [['up', 'down']], [[0, 1], [1, 0]]),
+        ([0.5, 0.5], [[1, 'down']], [[0, 1], [1, 0]]),
+        ([0.5, 0.5], [[[0.6, 0.8], [1, 0]]], [[0.6, 0.8], [1, 0]]),
+        ([0.5, 0.5], [['up', [0.6, 0.8]]], [[0, 1], [0.6, 0.8]]),
+        ([0.5, 0.5], [[1, [0.6, 0.8]]], [[0, 1], [0.6, 0.8]]),
+        ([0.5, 1], [[[0.6, 0.8], [0, 0.6, 0.8]]], [[0.6, 0.8], [0, 0.6, 0.8]]),
+    ],
+    ids=['labels', 'int-label', 'arrays', 'label-array', 'int-array', 'arrays-different-dims'],
+)
+def test_from_lat_product_state_entries(S, p_state, expect):
+    # labels, ints and 1D arrays can be mixed, and the arrays can have different lengths
+    # -> use ladder with two sites per unit cell
+    lat = Ladder(2, [lasy.sites.SpinSite(S=S_i, conserve='None') for S_i in S], bc_MPS='finite')
+    psi = mps.MPS.from_lat_product_state(lat, p_state)
+    psi.test_sanity()
+    expect_flat = [np.array(expect[u], dtype=float) for _, u in lat.order]
+    psi_expect = mps.MPS.from_product_state(lat.mps_sites(), expect_flat, unit_cell_width=lat.mps_unit_cell_width)
+    npt.assert_allclose(psi.overlap(psi_expect), 1.0, atol=1e-13)
+
+
 def test_product_state_non_abelian():
     f = lasy.sites.SpinHalfFermionSite(conserve_N='N', conserve_S='SU(2)')
     p_state = ['empty', 'full', 'full', 'empty']
